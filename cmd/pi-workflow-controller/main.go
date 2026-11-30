@@ -13,6 +13,7 @@ import (
 
 	"pi-workflow-controller/internal/contract"
 	"pi-workflow-controller/internal/engine"
+	"pi-workflow-controller/internal/runtime"
 	"pi-workflow-controller/internal/tui"
 	"pi-workflow-controller/internal/workflows"
 	"pi-workflow-controller/internal/workflows/codechange"
@@ -86,7 +87,21 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, opts cliOptio
 	opts.engine.PiDefaultCWD = os.Getenv("PWC_PI_CWD")
 	opts.engine.Schemas = schemas
 	opts.engine.ControllerVersion = "M6"
-	opts.engine.PiVersion = "0.84.3"
+	if opts.engine.PiVersion == "" {
+		// Recorded in the run metadata only; the runtime still enforces the supported-version table at every session start.
+		opts.engine.PiVersion = "unknown"
+		if opts.engine.Runtime == nil {
+			probeCtx, cancelProbe := context.WithTimeout(context.Background(), 10*time.Second)
+			if v, perr := runtime.ProbeVersion(probeCtx, opts.engine.RuntimeOptions); perr == nil {
+				if runtime.IsSupportedPiVersion(v) {
+					opts.engine.PiVersion = v
+				} else {
+					opts.engine.PiVersion = "unsupported"
+				}
+			}
+			cancelProbe()
+		}
+	}
 	r, err := engine.New(context.Background(), definition, engine.Input{Prompt: args[2], LaunchCWD: cwd}, opts.engine)
 	if err != nil {
 		return fail(err)

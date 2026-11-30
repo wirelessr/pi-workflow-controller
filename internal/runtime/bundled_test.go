@@ -201,11 +201,24 @@ func TestBundledStartupMemoryReuseCleanup(t *testing.T) {
 	if !strings.Contains(string(entries.frame.Data), d.Token) {
 		t.Fatal("memory entries lack current nonce")
 	}
-	if _, err := os.Stat(state.Identity.SessionFile); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("first assistant barrier must precede disk flush: %v", err)
+	// Where the session file stands at the first-provider barrier is Pi-version specific, and the controller does not depend on it:
+	// 0.84.3 flushes the file only after the first assistant message, 1.7.0 already has it. A release without an expectation fails.
+	_, statErr := os.Stat(state.Identity.SessionFile)
+	diskExists := statErr == nil
+	switch f.h.PiVersion {
+	case "0.84.3":
+		if !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("0.84.3: first assistant barrier must precede disk flush: %v", statErr)
+		}
+	case "1.7.0":
+		if !diskExists {
+			t.Fatalf("1.7.0: session file expected at the first provider request: %v", statErr)
+		}
+	default:
+		t.Fatalf("Pi %s has no first-flush expectation; add one after checking the behaviour", f.h.PiVersion)
 	}
 	f.h.Save("first-provider-memory.json", json.RawMessage(entries.frame.Data))
-	f.h.Save("first-provider-disk.json", map[string]any{"exists": false})
+	f.h.Save("first-provider-disk.json", map[string]any{"exists": diskExists, "pi": f.h.PiVersion})
 	f.waiting(done)
 	close(release)
 	first := f.success(done)

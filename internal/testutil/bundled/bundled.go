@@ -61,6 +61,7 @@ type Launch struct {
 	Args, Env  []string
 }
 type Harness struct {
+	PiVersion                            string // output of `pi --version` for the install under test
 	T                                    *testing.T
 	Root, Artifacts, AgentDir, BridgeDir string
 	Launch                               Launch
@@ -85,7 +86,7 @@ type Harness struct {
 func Require(t *testing.T) {
 	t.Helper()
 	if os.Getenv("PWC_BUNDLED_PI") != "1" {
-		t.Skip("bundled Pi integration skipped: opt in with PWC_BUNDLED_PI=1; requires installed Pi 0.84.3 and deployed WebUI")
+		t.Skip("bundled Pi integration skipped: opt in with PWC_BUNDLED_PI=1; requires an installed Pi from runtime.SupportedPiVersions() and deployed WebUI; PWC_PI_BIN, PWC_NODE_DIR and PWC_ARTIFACTS point the harness at another install")
 	}
 }
 
@@ -104,6 +105,9 @@ func New(t *testing.T, config Config) *Harness {
 		t.Fatal(err)
 	}
 	pi := filepath.Join(home, ".nvm/versions/node/v22.23.0/bin/pi")
+	if v := os.Getenv("PWC_PI_BIN"); v != "" {
+		pi = requireAbs(t, "PWC_PI_BIN", v)
+	}
 	webui := filepath.Join(home, ".pi/agent/extensions/pi-webui-extension/index.ts")
 	for _, path := range []string{pi, webui} {
 		if _, err := os.Stat(path); err != nil {
@@ -121,6 +125,9 @@ func New(t *testing.T, config Config) *Harness {
 		t.Fatal(err)
 	}
 	base := filepath.Join(home, "WIP/pi-workflow-controller/verification/m5-bundled-dev")
+	if v := os.Getenv("PWC_ARTIFACTS"); v != "" {
+		base = requireAbs(t, "PWC_ARTIFACTS", v)
+	}
 	if err := os.MkdirAll(base, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +136,7 @@ func New(t *testing.T, config Config) *Harness {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	h := &Harness{T: t, Root: t.TempDir(), Artifacts: artifacts, Ctx: ctx, cancel: cancel, Requests: make(chan Request, 64), FixtureRequests: make(chan Request, 64), changed: make(chan struct{})}
+	h := &Harness{T: t, Root: t.TempDir(), Artifacts: artifacts, Ctx: ctx, cancel: cancel, Requests: make(chan Request, 64), FixtureRequests: make(chan Request, 64), changed: make(chan struct{}), PiVersion: piVersion(t, pi)}
 	h.AgentDir, h.BridgeDir = filepath.Join(h.Root, "agent"), filepath.Join(h.Root, "bridge")
 	for _, path := range []string{h.AgentDir, h.BridgeDir, filepath.Join(h.Root, "home"), filepath.Join(h.Root, "work"), filepath.Join(h.Root, "tmp")} {
 		if err := os.MkdirAll(path, 0700); err != nil {
@@ -156,7 +163,7 @@ func New(t *testing.T, config Config) *Harness {
 	h.writeJSON(filepath.Join(h.AgentDir, "settings.json"), settings)
 	h.writeJSON(filepath.Join(h.AgentDir, "models.json"), models)
 	h.writeJSON(filepath.Join(h.AgentDir, "auth.json"), map[string]any{})
-	env := []string{"HOME=" + filepath.Join(h.Root, "home"), "PATH=" + filepath.Dir(pi) + ":/usr/bin:/bin:/opt/homebrew/bin", "TMPDIR=" + filepath.Join(h.Root, "tmp"), "PI_CODING_AGENT_DIR=" + h.AgentDir, "PI_BRIDGE_DIR=" + h.BridgeDir, "PI_AUTO_NAME=0", "PI_OFFLINE=1", "PI_SKIP_VERSION_CHECK=1", "PI_TELEMETRY=0", "PI_HTTP_HOST=127.0.0.1", "PWC_FIXTURE_URL=" + h.Server.URL}
+	env := []string{"HOME=" + filepath.Join(h.Root, "home"), "PATH=" + pathWithNode(t, pi), "TMPDIR=" + filepath.Join(h.Root, "tmp"), "PI_CODING_AGENT_DIR=" + h.AgentDir, "PI_BRIDGE_DIR=" + h.BridgeDir, "PI_AUTO_NAME=0", "PI_OFFLINE=1", "PI_SKIP_VERSION_CHECK=1", "PI_TELEMETRY=0", "PI_HTTP_HOST=127.0.0.1", "PWC_FIXTURE_URL=" + h.Server.URL}
 	// runtime merges Env with os.Environ. Erase inherited values even before env -i,
 	// including credential names not known to this harness.
 	var erased []string
@@ -167,8 +174,8 @@ func New(t *testing.T, config Config) *Harness {
 	args := append([]string{"-i"}, env...)
 	args = append(args, python, "-I", filepath.Join(fixtureDir, "launcher.py"), pi, fmt.Sprint(h.listener.Addr().(*net.TCPAddr).Port), artifacts, "--no-extensions", "-e", webui, "-e", filepath.Join(fixtureDir, "fixture.ts"), "--no-skills", "--no-prompt-templates", "--no-themes", "--no-context-files", "--no-approve", "--system-prompt", "Bundled integration test. Follow the user request.")
 	h.Launch = Launch{Executable: "/usr/bin/env", Args: args, Env: erased}
-	h.Save("launch.json", map[string]any{"pi": pi, "webui": webui, "args": args, "version": "0.84.3", "provider": Provider, "model": Model, "contextWindow": config.ContextWindow, "maxTokens": MaxTokens})
-	t.Logf("bundled raw artifacts: %s", artifacts)
+	h.Save("launch.json", map[string]any{"pi": pi, "webui": webui, "args": args, "version": h.PiVersion, "provider": Provider, "model": Model, "contextWindow": config.ContextWindow, "maxTokens": MaxTokens})
+	t.Logf("bundled raw artifacts: %s (Pi %s)", artifacts, h.PiVersion)
 	return h
 }
 
@@ -436,4 +443,38 @@ func (h *Harness) copyArtifacts() {
 	if err != nil {
 		h.T.Errorf("save owned artifacts: %v", err)
 	}
+}
+
+// requireAbs rejects relative paths: go test runs each package in its own directory, and a relative PATH element means the current directory.
+func requireAbs(t *testing.T, name, v string) string {
+	t.Helper()
+	if !filepath.IsAbs(v) {
+		t.Fatalf("%s must be an absolute path: %q", name, v)
+	}
+	return v
+}
+
+// pathWithNode builds the child PATH: the Pi directory, then PWC_NODE_DIR when set (an install whose Node is not next to Pi;
+// otherwise Node comes from the fixed system directories, e.g. /opt/homebrew/bin), then the system directories.
+func pathWithNode(t *testing.T, pi string) string {
+	path := filepath.Dir(pi)
+	if node := os.Getenv("PWC_NODE_DIR"); node != "" {
+		path += ":" + requireAbs(t, "PWC_NODE_DIR", node)
+	}
+	return path + ":/usr/bin:/bin:/opt/homebrew/bin"
+}
+
+// piVersion records which Pi release the bundled run used; the runtime itself enforces the supported-version table.
+func piVersion(t *testing.T, pi string) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, pi, "--version")
+	cmd.WaitDelay = 5 * time.Second
+	cmd.Env = []string{"PATH=" + pathWithNode(t, pi), "HOME=" + t.TempDir(), "PI_OFFLINE=1", "PI_SKIP_VERSION_CHECK=1", "PI_TELEMETRY=0"}
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("pi --version: %v", err)
+	}
+	return strings.TrimSpace(string(out))
 }

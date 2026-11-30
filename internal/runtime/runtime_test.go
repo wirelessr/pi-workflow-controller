@@ -57,6 +57,11 @@ func TestPiSubprocess(t *testing.T) {
 				fmt.Println("0.84.2")
 				os.Exit(0)
 			}
+			// "version-<text>" prints <text> as the version and then behaves like the normal fixture.
+			if v, ok := strings.CutPrefix(os.Getenv("PWC_MODE"), "version-"); ok {
+				fmt.Println(v)
+				os.Exit(0)
+			}
 			fmt.Println("0.84.3")
 			os.Exit(0)
 		}

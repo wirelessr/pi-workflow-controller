@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -26,6 +27,38 @@ type Options struct {
 	Observe    Observer
 }
 type Pi struct{ options Options }
+
+// supportedPiVersions lists the Pi releases whose protocol tests pass; a new release is added only after
+// the bundled protocol suite passes against it. Anything else fails closed before a persistent session starts.
+var supportedPiVersions = []string{"0.84.3", "1.7.0"}
+
+// SupportedPiVersions returns a copy of the supported-version table.
+func SupportedPiVersions() []string { return slices.Clone(supportedPiVersions) }
+
+// IsSupportedPiVersion reports whether v is exactly one of the supported releases (no ranges, prefixes or banners).
+func IsSupportedPiVersion(v string) bool { return slices.Contains(supportedPiVersions, v) }
+
+// ProbeVersion runs `<pi> --version` with the same executable, arguments and environment a session would use.
+func ProbeVersion(ctx context.Context, options Options) (string, error) {
+	p, err := New(options)
+	if err != nil {
+		return "", err
+	}
+	return p.probeVersion(ctx)
+}
+
+func (p *Pi) probeVersion(ctx context.Context) (string, error) {
+	version := exec.CommandContext(ctx, p.options.Executable, append(append([]string{}, p.options.Args...), "--version")...)
+	version.Env = childEnv(p.options)
+	version.WaitDelay = p.options.Policy.CleanupTimeout
+	vb := &limitedBuffer{limit: 4096}
+	version.Stdout = vb
+	version.Stderr = vb
+	if err := version.Run(); err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(vb.data)), nil
+}
 
 func New(options Options) (*Pi, error) {
 	if options.Executable == "" {
@@ -146,20 +179,20 @@ func (p *Pi) Start(ctx context.Context, spec SessionSpec) (Session, error) {
 		return &copy
 	}
 	// A bounded version probe precedes any persistent Pi startup.
-	version := exec.CommandContext(startCtx, p.options.Executable, append(append([]string{}, p.options.Args...), "--version")...)
-	version.Env = childEnv(p.options)
-	version.WaitDelay = p.options.Policy.CleanupTimeout
-	vb := &limitedBuffer{limit: 4096}
-	version.Stdout = vb
-	version.Stderr = vb
-	if err := version.Run(); err != nil {
+	got, err := p.probeVersion(startCtx)
+	if err != nil {
 		return nil, startupError(&Failure{Code: StartFailed, Message: "Pi version probe failed", Cause: err, Origin: Protocol})
 	}
 	if startCtx.Err() != nil {
 		return nil, startupError(context.Cause(startCtx))
 	}
-	if strings.TrimSpace(string(vb.data)) != "0.84.3" {
-		return nil, startupError(failure(UnsupportedPiVersion, "only Pi 0.84.3 is supported"))
+	if !IsSupportedPiVersion(got) {
+		// The probed text comes from an external binary: bound it before it reaches an error message.
+		shown := got
+		if len(shown) > 64 {
+			shown = shown[:64] + "..."
+		}
+		return nil, startupError(failure(UnsupportedPiVersion, fmt.Sprintf("Pi %q is not supported; supported versions: %s", shown, strings.Join(supportedPiVersions, ", "))))
 	}
 	phase = "preflight"
 	if err := preflightDiscovery(startCtx, p.options.BridgeDir); err != nil {

@@ -238,7 +238,7 @@ func TestSmokeEchoBundledDefinition(t *testing.T) {
 				t.Fatal(err)
 			}
 			adapter := &smokeLocalModel{Runtime: pi}
-			run, err = engine.New(h.Ctx, definition, engine.Input{Prompt: tc.prompt, LaunchCWD: filepath.Join(h.Root, "work")}, engine.Options{BaseDir: h.Root, Schemas: schemas, Runtime: adapter, PiVersion: "0.84.3"})
+			run, err = engine.New(h.Ctx, definition, engine.Input{Prompt: tc.prompt, LaunchCWD: filepath.Join(h.Root, "work")}, engine.Options{BaseDir: h.Root, Schemas: schemas, Runtime: adapter, PiVersion: h.PiVersion})
 			if err != nil {
 				t.Fatal(err)
 			}

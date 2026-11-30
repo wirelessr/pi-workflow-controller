@@ -151,7 +151,7 @@ Gate：各必要 case 的預期行為成立，無 race；實際執行交付 bina
 PWC_BUNDLED_PI=1 go test -race -count=1 ./internal/runtime ./internal/engine ./internal/workflows
 ```
 
-使用[共用 harness](../internal/testutil/bundled/bundled.go)與 [runtime](../internal/runtime/bundled_test.go)／[engine](../internal/engine/bundled_test.go)／[workflow](../internal/workflows/registry_test.go) tests。需 installed Pi 0.84.3、deployed WebUI 及 Python；harness 的 executable/extension 探測位置是建構前提，執行前讀 source 核對，不假定所有安裝 layout 通用，亦非產品 CLI flags。
+使用[共用 harness](../internal/testutil/bundled/bundled.go)與 [runtime](../internal/runtime/bundled_test.go)／[engine](../internal/engine/bundled_test.go)／[workflow](../internal/workflows/registry_test.go) tests。需 installed Pi（`runtime.SupportedPiVersions()` 內的版本）、deployed WebUI 及 Python；可用 `PWC_PI_BIN`、`PWC_NODE_DIR`、`PWC_ARTIFACTS` 指向另一個 Pi 安裝與產物目錄（不改全域安裝），測試記錄會附上實測的 `pi --version`；harness 的 executable/extension 探測位置是建構前提，執行前讀 source 核對，不假定所有安裝 layout 通用，亦非產品 CLI flags。
 
 - 真 Pi executable，不以 nonbundled source 或 RPC substitute 代替。Launcher 保留 process identity；RPC trace 不改 bytes，額外 commands 經唯一 writer/request IDs。
 - Temp HOME/agent/discovery、清除 inherited credentials、localhost provider；明確載入 deployed WebUI 與 testdata fixture，不修改全域 settings。停用測試 extension 的額外自動命名外連。這組不證明使用者現有 hub 可見性。

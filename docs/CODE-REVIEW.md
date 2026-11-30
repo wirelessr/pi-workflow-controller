@@ -65,7 +65,7 @@ Schema 唯一來源是 `internal/workflows/review/schemas/`，embed 後由 Go re
 
 ## 執行前提與驗證
 
-需 Go build 或交付 binary、Pi 0.84.3／Node、Python 3（自有 report renderer）、git、已認證 gh（含 GitHub repo 讀取權）、上述 Fireworks 模型，以及既有 deployed WebUI／hub。工具 skills（gh/jira/confluence）與其認證由環境提供，不包含在 binary；缺規格來源記為限制，不猜測。Node TLS 驗證不可停用。依環境需要用 `NODE_TLS_REJECT_UNAUTHORIZED=1 pi-workflow-controller ...`，不修改全域 settings。
+需 Go build 或交付 binary、受支援版本的 Pi（0.84.3 或 1.7.0）／Node、Python 3（自有 report renderer）、git、已認證 gh（含 GitHub repo 讀取權）、上述 Fireworks 模型，以及既有 deployed WebUI／hub。工具 skills（gh/jira/confluence）與其認證由環境提供，不包含在 binary；缺規格來源記為限制，不猜測。Node TLS 驗證不可停用。依環境需要用 `NODE_TLS_REJECT_UNAUTHORIZED=1 pi-workflow-controller ...`，不修改全域 settings。
 
 每個 shared-discovery Pi 啟動前，由共用 runtime 依有效 BridgeDir 執行唯讀 parent-pid preflight；workflow 不另解環境或維護私有 guard。`.recovering` 或 dead/unverifiable parent 會以 `BridgeUnavailable`／`preflight` blocked，已建立的 handle 仍計入 total-session 額度，不產生 attempt 或 persisted child。無 truthy pid 的 hub-state 等 JSON 依 deployed recovery 規則略過。實際驗收前須重新唯讀核對 deployed `index.ts`／`session-helpers.js` 的 recovery 判準；來源版本變動須重驗，不可只看 piPid。Preflight 不是鎖，獨立 task directory 不是 discovery 隔離。共享測試在受控時段循序執行，hub 僅 GET 本次自有 sessions。
 

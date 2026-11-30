@@ -238,7 +238,7 @@ func TestEngineBundledPublicationAndCancellation(t *testing.T) {
 				}
 				return engTestResult(steps[len(steps)-1]), nil
 			}}
-			run, err = New(h.Ctx, definition, Input{Prompt: `原始 "quoted" $(touch forbidden) ; | &`, LaunchCWD: filepath.Join(h.Root, "work")}, Options{BaseDir: h.Root, Schemas: engTestSchemas(t), Runtime: boundary, PiVersion: "0.84.3"})
+			run, err = New(h.Ctx, definition, Input{Prompt: `原始 "quoted" $(touch forbidden) ; | &`, LaunchCWD: filepath.Join(h.Root, "work")}, Options{BaseDir: h.Root, Schemas: engTestSchemas(t), Runtime: boundary, PiVersion: h.PiVersion})
 			if err != nil {
 				t.Fatal(err)
 			}

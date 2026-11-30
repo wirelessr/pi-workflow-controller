@@ -53,7 +53,7 @@ CI 不提供模型 credentials、不啟動 Pi／hub；bundled Pi 與 live-provid
 ## Build 與執行前提
 
 - Go **1.25.0**，依賴以 [go.mod](go.mod)／[go.sum](go.sum) 為準；目標為 macOS arm64。其他平台的 exclusive publication 目前 fail-closed，不宣稱跨平台相容。
-- 執行時需 PATH 中的 Pi **0.84.3**、其 Node.js runtime、已部署的 WebUI extension／hub 與可用 discovery。Controller 不打包 Pi、Node 或 credentials。
+- 執行時需 PATH 中受支援版本的 Pi（支援表 `runtime.SupportedPiVersions()`，目前 **0.84.3** 與 **1.7.0**；其他版本在建立 session 前以 `UnsupportedPiVersion` 失敗）、其 Node.js runtime、已部署的 WebUI extension／hub 與可用 discovery。Controller 不打包 Pi、Node 或 credentials。
 - 須自行備妥固定 provider/model 的認證與使用權。`smoke-echo` 使用 `fireworks/accounts/fireworks/models/gpt-oss-120b`、thinking `low`。有配置不等於認證或推論成功，模型輸出仍可能不符合 contract。
 - `code-review` 額外需要 Python 3、git、已認證且有 repository 讀取權的 gh，以及其[工具 skills 前提](docs/CODE-REVIEW.md)。自有 skills/schema 已 embed，無須在 source repo cwd 執行；外部工具 skills 不包含在 binary。
 - `code-change` 額外需要支援 `--no-lazy-fetch` 的 git（2.45 以上；Controller 讀取 receipt 時使用，於 repo GET 之後、建立 worktree 之前檢查，不支援時 run 以具名錯誤失敗）、已認證且對目標 repo 有 push 權限的 gh（Controller 的唯讀 GET 使用；Agent 的 push、開 PR 與 ticket 轉移使用 Agent 自己既有的認證）、Agent 自己可用的 git identity、`PWC_PI_CWD` 設為既有目錄的絕對路徑（實作者、發 PR 前審閱者、修正者與收斂者的 CWD；深度審閱沿用 review 自己的工作目錄；未設定、相對路徑或不是目錄時 run 在任何副作用前失敗），以及 `PWC_CODE_CHANGE_SKILLS_DIR` 設為 repo 外私有 skill 目錄的絕對路徑：其 `converge/` 子樹（須有 `SKILL.md`）是每一輪收斂者的程序（CLI 啟動時讀取環境變數並交給 workflow 定義；Controller 只複製與計算 digest，不讀其內容，展開與記錄見收斂輪一段）；未設定、相對路徑或子樹不合時 run 在 repo GET 之前失敗。
