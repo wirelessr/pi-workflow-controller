@@ -95,6 +95,9 @@ type pullStateObserved struct {
 	HeadSHA string `json:"head_sha"`
 	HeadRef string `json:"head_ref"`
 	BaseRef string `json:"base_ref"`
+	// UpdatedAt is copied as GitHub gave it; the rounds compare it, they do
+	// not parse it.
+	UpdatedAt string `json:"updated_at"`
 }
 
 type checkRunObserved struct {
@@ -291,7 +294,10 @@ func pullState(pr pullRequest, number int) (pullStateObserved, error) {
 	if pr.HTMLURL == "" || pr.State == "" || pr.Head.Ref == "" || pr.Base.Ref == "" {
 		return pullStateObserved{}, errors.New("pull request GET: no html_url, state, head ref or base ref")
 	}
-	return pullStateObserved{Number: pr.Number, URL: pr.HTMLURL, State: pr.State, Draft: *pr.Draft, Merged: *pr.Merged, HeadSHA: pr.Head.SHA, HeadRef: pr.Head.Ref, BaseRef: pr.Base.Ref}, nil
+	if pr.UpdatedAt == "" {
+		return pullStateObserved{}, errors.New("pull request GET: no updated_at")
+	}
+	return pullStateObserved{Number: pr.Number, URL: pr.HTMLURL, State: pr.State, Draft: *pr.Draft, Merged: *pr.Merged, HeadSHA: pr.Head.SHA, HeadRef: pr.Head.Ref, BaseRef: pr.Base.Ref, UpdatedAt: pr.UpdatedAt}, nil
 }
 
 // checkRuns lists the check runs of commit sha, every page.

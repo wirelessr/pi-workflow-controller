@@ -21,9 +21,10 @@
       "minLength": 1
     },
     "rounds_end": {
-      "description": "How the convergence rounds ended, by the Controller's mechanical rule; the first three are the names of the Decisions that end them. converged: a round claimed convergence without any write on an unchanged head. rounds-exhausted: the round cap was reached first. rounds-not-admitted: the run deadline left too little for another round. pull_request_not_open: a round's snapshot, or the read after a round, showed the pull request closed or merged. state_read_failed: a read of the pull request state failed. round_failed: another failure, which failure states",
+      "description": "How the convergence rounds ended, by the Controller's mechanical rule; the first four are the names of the Decisions that end them. converged: a round claimed convergence without any write on an unchanged head. stalled: two rounds in a row reported no write on an unchanged head and did not claim convergence, with both waits settled, no update of the pull request during the second, and the same pull request state in their snapshots. rounds-exhausted: the round cap was reached first. rounds-not-admitted: the run deadline left too little for another round. pull_request_not_open: a round's snapshot, or the read after a round, showed the pull request closed or merged. state_read_failed: a read of the pull request state failed. round_failed: another failure, which failure states",
       "enum": [
         "converged",
+        "stalled",
         "rounds-exhausted",
         "rounds-not-admitted",
         "pull_request_not_open",

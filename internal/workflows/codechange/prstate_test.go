@@ -257,7 +257,7 @@ func TestStateSnapshotPagination(t *testing.T) {
 	str := func(v string) *string { return &v }
 	line := 4
 	want := prStateRecord{
-		PullRequest: pullStateObserved{Number: 1, URL: pullURL(1), State: "open", HeadSHA: head, HeadRef: workBranch, BaseRef: "main"},
+		PullRequest: pullStateObserved{Number: 1, URL: pullURL(1), State: "open", HeadSHA: head, HeadRef: workBranch, BaseRef: "main", UpdatedAt: "2001-02-03T04:05:06Z"},
 		CheckRuns: []checkRunObserved{
 			{ID: 1, Name: "check-1", App: str("ci"), Status: "completed", Conclusion: str("success"), HTMLURL: str("https://github.com/owner/repo/runs/1"), DetailsURL: str("https://ci.example/1")},
 			{ID: 2, Name: "check-2", App: str("ci"), Status: "completed", Conclusion: str("failure"), HTMLURL: str("https://github.com/owner/repo/runs/2"), DetailsURL: str("https://ci.example/2")},
@@ -350,7 +350,7 @@ func TestStateDecodeRejected(t *testing.T) {
 		})
 	}
 	draft, merged := false, false
-	pr := pullRequest{Number: 1, HTMLURL: pullURL(1), State: "open", Draft: &draft, Merged: &merged, Head: prSide{Ref: workBranch, SHA: strings.Repeat("a", 40)}, Base: prSide{Ref: "main"}}
+	pr := pullRequest{Number: 1, HTMLURL: pullURL(1), State: "open", Draft: &draft, Merged: &merged, UpdatedAt: "2001-02-03T04:05:06Z", Head: prSide{Ref: workBranch, SHA: strings.Repeat("a", 40)}, Base: prSide{Ref: "main"}}
 	if _, err := pullState(pr, 1); err != nil {
 		t.Fatal(err)
 	}
@@ -364,6 +364,7 @@ func TestStateDecodeRejected(t *testing.T) {
 		{"no-state", func(p *pullRequest) { p.State = "" }, "pull request GET: no html_url, state, head ref or base ref"},
 		{"no-head-ref", func(p *pullRequest) { p.Head.Ref = "" }, "pull request GET: no html_url, state, head ref or base ref"},
 		{"no-base-ref", func(p *pullRequest) { p.Base.Ref = "" }, "pull request GET: no html_url, state, head ref or base ref"},
+		{"no-updated-at", func(p *pullRequest) { p.UpdatedAt = "" }, "pull request GET: no updated_at"},
 	} {
 		t.Run("pull-request-"+tc.name, func(t *testing.T) {
 			changed := pr

@@ -1,10 +1,13 @@
 package codechange
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -39,8 +42,8 @@ type roundPolicy struct {
 // when they do not add up past it. Every value awaits live data.
 var convergeRounds = roundPolicy{rounds: 10, reserve: 150 * time.Minute, now: time.Now}
 
-// errNotConverged ends rounds that ran out, at the round cap or the run
-// deadline, without a round that meets the termination rule. Every round
+// errNotConverged ends rounds that stalled, or ran out at the round cap or
+// the run deadline, without a round that meets the termination rule. Every round
 // that ran was verified; the summary is the Final.
 var errNotConverged = errors.New("code-change: the pull request did not converge")
 
@@ -135,10 +138,13 @@ func reportKey(accepted int) string {
 // more, which ends the rounds with errPullRequestNotOpen too when it shows
 // the pull request closed or merged.
 //
-// The rounds converge when a round claimed convergence, pushed nothing,
-// reported no thread action, no top-level comment reply and no rerun, and
-// that read shows its snapshot's head, with a nil error. Rounds that run
-// out end with errNotConverged. Any other failure returns the original
+// A round is quiet when it pushed nothing, reported no thread action, no
+// top-level comment reply and no rerun, and that read shows its snapshot's
+// head. The rounds converge when a quiet round claimed convergence, with a
+// nil error. They stall, with errNotConverged, as stalls says: the second
+// round got the state the first got and changed nothing, on the assumption
+// that a third would not either. Rounds that run out end with
+// errNotConverged. Any other failure returns the original
 // error and no further round runs. From a round's dispatch through the HEAD
 // read after its session's close, a failed Step, receipt or identity check
 // included, the round's external objects record is the result's Final
@@ -165,14 +171,16 @@ func (p prepared) converge(ctx context.Context, r *engine.Run, piCWD string, pri
 	}
 	last := verified.Head
 	var snapshot contract.Ref
+	// previous is the last round's state when that round was quiet.
+	var previous *prStateRecord
 	for n := 1; ; n++ {
 		if n > rp.rounds {
-			return stop("rounds-exhausted", p.unconverged(ctx, r, outputs, reportKey(d.accepted), snapshot, "rounds-exhausted",
+			return stop("rounds-exhausted", p.unconverged(ctx, r, outputs, reportKey(d.accepted), []contract.Ref{snapshot}, "rounds-exhausted",
 				fmt.Sprintf("No round claimed convergence without a push, a thread reply or resolution, a top-level comment reply or a rerun, on an unchanged head, within the round cap of %d", rp.rounds),
 				fmt.Errorf("%w within the round cap of %d", errNotConverged, rp.rounds)))
 		}
 		if !admitted(r.Snapshot(), rp.now(), rp.reserve) {
-			return stop("rounds-not-admitted", p.unconverged(ctx, r, outputs, reportKey(d.accepted), snapshot, "rounds-not-admitted",
+			return stop("rounds-not-admitted", p.unconverged(ctx, r, outputs, reportKey(d.accepted), []contract.Ref{snapshot}, "rounds-not-admitted",
 				fmt.Sprintf("The run deadline leaves less than %s for round %d", rp.reserve, n),
 				fmt.Errorf("%w: the run deadline leaves less than %s for round %d", errNotConverged, rp.reserve, n)))
 		}
@@ -218,22 +226,60 @@ func (p prepared) converge(ctx context.Context, r *engine.Run, piCWD string, pri
 		if after.State != "open" || *after.Merged {
 			return stop("pull_request_not_open", fmt.Errorf("%w: the read after %s shows state %q merged %t", errPullRequestNotOpen, name, after.State, *after.Merged))
 		}
-		if v.Converged && v.Correction == "no_change" && len(v.ThreadActions) == 0 && len(v.CIReruns) == 0 && len(v.CommentReplies) == 0 && after.Head.SHA == state.PullRequest.HeadSHA {
+		quiet := v.Correction == "no_change" && len(v.ThreadActions) == 0 && len(v.CIReruns) == 0 && len(v.CommentReplies) == 0 && after.Head.SHA == state.PullRequest.HeadSHA
+		if quiet && v.Converged {
 			if err := r.Root().Decision(ctx, "converged", fmt.Sprintf("Round %d claimed convergence without a push, a thread reply or resolution, a top-level comment reply or a rerun, and the pull request head read after its session closed, %s, is its snapshot's head", n, after.Head.SHA), []contract.Ref{outputs[reportKey(n)], snap}); err != nil {
 				return stop("round_failed", err)
 			}
 			return stop("converged", nil)
 		}
+		if quiet && stalls(previous, state, after) {
+			return stop("stalled", p.unconverged(ctx, r, outputs, reportKey(n), []contract.Ref{outputs[roundName(n-1)+"-snapshot"], snap}, "stalled",
+				fmt.Sprintf("Rounds %d and %d made no push, thread reply or resolution, top-level comment reply or rerun and did not claim convergence, and their snapshots show the same pull request state: head %s updated at %s, the same check runs, commit statuses and unresolved threads", n-1, n, state.PullRequest.HeadSHA, state.PullRequest.UpdatedAt),
+				fmt.Errorf("%w: rounds %d and %d reported no write and their snapshots show the same pull request state", errNotConverged, n-1, n)))
+		}
+		previous = nil
+		if quiet {
+			previous = &state
+		}
 	}
 }
 
-// unconverged ends rounds that ran out: it records decision with reason on
-// report, the last report, and the last snapshot, if any, and returns cause,
-// joined with the Decision's error if it fails.
-func (p prepared) unconverged(ctx context.Context, r *engine.Run, outputs map[string]contract.Ref, report string, snapshot contract.Ref, decision, reason string, cause error) error {
+// stalls reports whether a quiet round that did not claim convergence ends
+// the rounds, given previous, the round before's state when that round was
+// quiet too, state, its own, and after, the read after it: both waits
+// settled, since a check still running may yet change; the pull request was
+// not updated during the round, as a comment arriving then would show; and
+// the two snapshots show the same pull request state.
+func stalls(previous *prStateRecord, state prStateRecord, after pullRequest) bool {
+	return previous != nil && previous.Wait.Outcome == "settled" && state.Wait.Outcome == "settled" &&
+		after.UpdatedAt == state.PullRequest.UpdatedAt && sameState(*previous, state)
+}
+
+// sameState reports whether a and b show the same pull request state: the
+// wait and the read time aside, check runs, commit statuses and unresolved
+// threads in any order.
+func sameState(a, b prStateRecord) bool {
+	canonical := func(s prStateRecord) prStateRecord {
+		s.Wait, s.ObservedAt = waitObserved{}, ""
+		// The read rejects a repeated key, so each order is total.
+		s.CheckRuns = slices.SortedFunc(slices.Values(s.CheckRuns), func(x, y checkRunObserved) int { return cmp.Compare(x.ID, y.ID) })
+		s.Statuses = slices.SortedFunc(slices.Values(s.Statuses), func(x, y statusObserved) int { return strings.Compare(x.Context, y.Context) })
+		s.UnresolvedThreads = slices.SortedFunc(slices.Values(s.UnresolvedThreads), func(x, y threadObserved) int { return strings.Compare(x.ID, y.ID) })
+		return s
+	}
+	return reflect.DeepEqual(canonical(a), canonical(b))
+}
+
+// unconverged ends rounds that did not converge: it records decision with
+// reason on report, the last report, and the snapshots it names, those that
+// exist, and returns cause, joined with the Decision's error if it fails.
+func (p prepared) unconverged(ctx context.Context, r *engine.Run, outputs map[string]contract.Ref, report string, snapshots []contract.Ref, decision, reason string, cause error) error {
 	refs := []contract.Ref{outputs[report]}
-	if snapshot != (contract.Ref{}) {
-		refs = append(refs, snapshot)
+	for _, snapshot := range snapshots {
+		if snapshot != (contract.Ref{}) {
+			refs = append(refs, snapshot)
+		}
 	}
 	if err := r.Root().Decision(ctx, decision, reason, refs); err != nil {
 		return fmt.Errorf("%w; %w", cause, err)

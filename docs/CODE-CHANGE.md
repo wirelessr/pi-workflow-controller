@@ -1,6 +1,6 @@
 # Code change workflow 規劃（草案）
 
-**狀態：已實作，完成測試 repository 上的 live 驗收，並有真實 repository 上的實際使用（不算驗收；結果與未驗項目見 VERIFICATION 第 6 節）。** P0（第 9 節的憲法修訂與重用登記）已落地；C1 拆為 C1a 與 C1b，C1a（Controller 前置與自有 worktree）、C1b（A1、本機 receipt、gap 出口、註冊）、C2a（A2 發 PR 前審閱）與 C2b（A3 發佈、PR receipt 核對、失敗時外部物件記錄、成功時移除 worktree；目前到此為止）已落地，C3a（共用層：compare 抽出與 review 的預期 head）已落地；C3b（B 接線）與 C3c（C 步驟）已落地，C4a（PR 狀態唯讀 adapter、機械等待與最後快照）已落地，C4b（D 收斂迴圈、私有 skill 與每輪 Step）與 C4c（thread reply／resolve 與 Actions rerun 的授權及唯讀核對）與 C4d（E 最後清理、final summary、outcome 對應與 Description）已落地，C4 完成；C5 依第 8 節的順序施工；C6（移除 E，comment 清理併入每一輪 D）已落地，未經 live 驗證（見 VERIFICATION 第 6 節）；C7（授權 D 回覆 PR 的 top-level comments 及其唯讀核對）已落地，未經 live 驗證（見 VERIFICATION 第 6 節）。C8（處置的 `partial`，以及 C 對 A3 宣稱改動的處置的核對）已落地，未經 live 驗證（見 VERIFICATION 第 6 節）。`code-change` 只是暫用名稱。
+**狀態：已實作，完成測試 repository 上的 live 驗收，並有真實 repository 上的實際使用（不算驗收；結果與未驗項目見 VERIFICATION 第 6 節）。** P0（第 9 節的憲法修訂與重用登記）已落地；C1 拆為 C1a 與 C1b，C1a（Controller 前置與自有 worktree）、C1b（A1、本機 receipt、gap 出口、註冊）、C2a（A2 發 PR 前審閱）與 C2b（A3 發佈、PR receipt 核對、失敗時外部物件記錄、成功時移除 worktree；目前到此為止）已落地，C3a（共用層：compare 抽出與 review 的預期 head）已落地；C3b（B 接線）與 C3c（C 步驟）已落地，C4a（PR 狀態唯讀 adapter、機械等待與最後快照）已落地，C4b（D 收斂迴圈、私有 skill 與每輪 Step）與 C4c（thread reply／resolve 與 Actions rerun 的授權及唯讀核對）與 C4d（E 最後清理、final summary、outcome 對應與 Description）已落地，C4 完成；C5 依第 8 節的順序施工；C6（移除 E，comment 清理併入每一輪 D）已落地，未經 live 驗證（見 VERIFICATION 第 6 節）；C7（授權 D 回覆 PR 的 top-level comments 及其唯讀核對）已落地，未經 live 驗證（見 VERIFICATION 第 6 節）。C8（處置的 `partial`，以及 C 對 A3 宣稱改動的處置的核對）已落地，未經 live 驗證（見 VERIFICATION 第 6 節）；C9（停滯的收斂輪提早結束）已落地，未經 live 驗證（見 VERIFICATION 第 6 節）。`code-change` 只是暫用名稱。
 
 Workflow 以一份已核可的 design doc 為輸入，由 Controller 派工，經實作、發 PR 前審閱、發 PR、PR 後深度審閱、自行 triage 修正、收斂 PR，交付一個已開出的 PR。這是第一個會寫本機 repository 並對外部系統產生副作用的 workflow；現有 workflows 都只讀或只寫自有 artifacts。
 
@@ -57,10 +57,10 @@ Workflow 以一份已核可的 design doc 為輸入，由 Controller 派工，�
                  輸出：處置報告 + push receipt；Controller 核對
 [D converge]     Controller 迴圈（輪數上限，初值 10；每輪在新 Child scope `round-NNN` 下）：
                  1. 等待：PR 的 checks 與 commit statuses 全部進入終態，再加有界的靜置窗口；整體等待有上限
-                 2. 快照：Controller 以唯讀查詢記錄 head SHA、各 check／status 的名稱、狀態、連結，未解 thread 的 ID、位置、連結，經 Attach 成為 committed Ref
+                 2. 快照：Controller 以唯讀查詢記錄 head SHA、PR 的 `updated_at`、各 check／status 的名稱、狀態、連結，未解 thread 的 ID、位置、連結，經 Attach 成為 committed Ref
                  3. fresh Agent 一輪（私有 skill）：讀快照與上一輪報告，triage、修正、comment 清理、reply／resolve、回覆 top-level comment、push，並自行查最新狀態
                  輸出：本輪報告（逐項狀態、是否宣稱已收斂、外部寫入 receipt）；Controller 核對
-                 結束：Agent 宣稱已收斂且本輪沒有任何外部寫入 receipt，或輪數用盡，或某輪執行失敗
+                 結束：Agent 宣稱已收斂且本輪沒有任何外部寫入 receipt；或停滯：連續兩輪都沒有外部寫入且 head 未變、沒有宣稱收斂，兩輪之前的等待都 settled，第二輪期間 PR 未更新，且兩輪的快照顯示相同的 PR 狀態（見第 3 節）；或輪數用盡，或某輪執行失敗
                  「comment 清理」是 C 與 D 每輪 requirements 共用的同一條原則（`commentCleanup`，範圍是 input 的 base commit 以來本次變更新增或修改的 source code 註解，內容以該常數為準）；A1 與 A3 的 requirements 也帶同一條，讓寫程式的 Step 從一開始就依它寫。它是 Agent 的原則性工作，Controller 不判斷註解品質，只核對 push receipt
 [Controller]  最後一次快照（套用同一個有界等待），與各階段報告一併成為 final summary（見第 5 節）
 ```
@@ -75,9 +75,9 @@ Workflow 以一份已核可的 design doc 為輸入，由 Controller 派工，�
 Controller 可以：依機械定義的狀態條件等待（只看是否進入終態，不看結論）；記錄外部狀態的快照；核對身分與 receipt。Controller 不判定 check 的意義（綠、flaky、是否必要），不 rerun CI，不因快照內容拒收 Agent 的「已收斂」宣稱。
 
 - **身分核對屬第四條，不屬「不拒收」。** Controller 核對 Agent 回報的 push head 須同時滿足：等於自有 worktree 的 HEAD；確實是新 commit（不是上次已核對 head 的祖先或相同者）；為 PR 當下 head 或其祖先（以 compare 判定，容許 bot 在其間推 commit）。任一不符是具名的執行失敗，不重試，PR 保留，診斷指出欄位、收到的值與期望。這是跨來源的 Go validator，不是 prompt 規則。核對在 repair 迴圈接受最終 contract 之後執行一次，不放進 repair 的 `Validate`：只有 schema 與內容驗收會 repair，身分與 receipt 不符不會。「上次已核對的 head」只在核對通過後更新，所以 attempt 因其他欄位被打回、repair 後回報同一個 head，不會被誤判為非新 commit。沒有新 commit 的 Step（例如 C 決定都不修）以明示的 `no_change` 回報，Controller 核對回報的 head 與上次已核對者相同，且仍為 PR 當下 head 或其祖先（容許 bot 推 commit）。A3 被拒 attempt 的 PR receipt 不核對，只核對最終 contract；失敗時的外部物件記錄只在 context 仍有效時做（取消、run deadline、fatal、run-scope 額度用盡時做不到，是承認的缺口）。
-- **終止是機械條件。** 迴圈只在三者同時成立時終止：Agent 宣稱已收斂；本輪沒有任何外部寫入 receipt（push、CI rerun、thread reply／resolve、top-level comment 回覆）；Controller 在本輪結束後以 GET 取得的 PR head 等於本輪開始時快照的 head。Agent 不等待，看不到自己寫入所觸發的結果，所以有寫入的那一輪不採信為終止，下一輪的快照涵蓋該寫入；未回報的 push 由 head 比對攔下。這是依 receipt 與 head 這些機械事實做的轉移，不看快照內容的意義。輪數用盡前沒有符合條件的收斂宣稱，即未收斂。
+- **終止是機械條件。** 迴圈只在三者同時成立時終止：Agent 宣稱已收斂；本輪沒有任何外部寫入 receipt（push、CI rerun、thread reply／resolve、top-level comment 回覆）；Controller 在本輪結束後以 GET 取得的 PR head 等於本輪開始時快照的 head。Agent 不等待，看不到自己寫入所觸發的結果，所以有寫入的那一輪不採信為終止，下一輪的快照涵蓋該寫入；未回報的 push 由 head 比對攔下。這是依 receipt 與 head 這些機械事實做的轉移，不看快照內容的意義。後兩者成立的一輪是安靜的；連續兩輪安靜、都沒有宣稱收斂、兩輪快照之前的等待都 settled、輪後讀到的 PR `updated_at` 等於本輪快照的值，且兩輪快照顯示相同的 PR 狀態時停滯，同樣是未收斂（C9）：前提是第二輪拿到與第一輪相同的狀態而沒有改變任何事，第三輪也不會，這是假設，不是保證。輪數用盡前沒有符合條件的收斂宣稱，即未收斂。
 - **「已收斂」的宣稱不涵蓋 skipped 或 not_checked 的項目**，Final 逐項列出；是否值得為它們停下，由 Agent 判斷。
-- **殘餘風險：** 終止輪中 Agent 未回報的 reply、resolve、top-level comment 回覆或 CI rerun，head 比對攔不到，承認為未被機械核對的範圍；CI rerun 的 receipt 只核對 run 的身分與 attempt（head repo、branch、attempt），不判斷其意義。在本輪之前的等待開始前就已 pending、經過達到上限的等待仍在執行的 check，其結果不在該輪的快照中，私有 skill 讓它不阻擋收斂（宣稱不涵蓋它）；這樣的收斂與 Succeeded 不涵蓋它的結果，結果只可能出現在同樣受等待上限限制的最後快照中，收斂者讀到 pending 之後才轉紅也不被任何一輪看到。
+- **殘餘風險：** 終止輪中 Agent 未回報的 reply、resolve、top-level comment 回覆或 CI rerun，head 比對攔不到，承認為未被機械核對的範圍；CI rerun 的 receipt 只核對 run 的身分與 attempt（head repo、branch、attempt），不判斷其意義。在本輪之前的等待開始前就已 pending、經過達到上限的等待仍在執行的 check，其結果不在該輪的快照中，私有 skill 讓它不阻擋收斂（宣稱不涵蓋它）；這樣的收斂與 Succeeded 不涵蓋它的結果，結果只可能出現在同樣受等待上限限制的最後快照中，收斂者讀到 pending 之後才轉紅也不被任何一輪看到。停滯判定只比 Controller 記錄的 PR 狀態：不在其中的訊號（外部品質 gate、PR 以外的系統、遲到很久才出現的 bot）、第二輪期間已在終態的 check 被別人 rerun 而 `updated_at` 不變，以及上一份報告的內容（下一輪的 Inputs 含它，例如因時限而 `not_checked` 的項目），都不使它延後；`updated_at` 在 comment、review 與 review comment 時更新，依目前所知（只在少數真實 PR 上比對過）。
 - **並列顯示：** Final 同時呈現 Agent 的宣稱與最後一份快照，不一致時顯示而不拒收。快照中未解 thread 的用途是下一輪的輸入與 Final 的呈現，Controller 自己沒有用到它。
 - **快照只放識別與狀態，不放 log 或留言全文；** Agent 用既有 gh skill 自取。快照在 push 後即過期，Agent 仍須自行查最新狀態。
 - **每輪都派 Agent，** 即使快照看似無事：「無事」是否等於收斂是詮釋，品質掃描項也不在快照內。
@@ -104,7 +104,7 @@ Controller 可以：依機械定義的狀態條件等待（只看是否進入終
 - 逾時是 TimedOut（exit 1），與 Failed 分開；取消另有其狀態。engine 沒有「非零成功」狀態。
 - A2 任一必要審閱者失敗：執行失敗，不改標為資料不足，不發 PR。兩位都失敗時，錯誤分類取 basic 的，consistency 的失敗只保留在訊息中。
 - B 的 `limited`（來源缺失等）：合法，原樣交給 C。B 的 `incomplete`（必要 reviewer 失敗）：執行失敗，PR 保留，流程終止，不進 C。
-- D：輪數用盡仍無合格的收斂宣稱，即未收斂，依同一先例交付 final 並以具名錯誤結束。某輪逾時或失敗是執行失敗，不當成「已收斂」，也不由 Controller 自行重跑該輪。
+- D：停滯，或輪數用盡仍無合格的收斂宣稱，即未收斂，依同一先例交付 final 並以具名錯誤結束。某輪逾時或失敗是執行失敗，不當成「已收斂」，也不由 Controller 自行重跑該輪。
 - 檢查項狀態只有四種：`passed`、`failed`、`skipped`、`not_checked`。`skipped` 只用於 schema enum 預先列舉的項目 ID，且需交代前提（例如沒有登入 session），集合外的值在 schema 層即被拒。`not_checked` 表示檢查因其他原因未能執行（收斂輪另含尚無結果），必須附原因。兩者都不算通過，也不併入已驗證結論。這不是通用 fallback。
 - 寫入型 Step 的輸出不合 contract：沿用 triage 已有的 contract repair（同一 handle、有限預算、Controller 的具體診斷作為 Feedback），其共用機械由 R9 抽成 `engine.Scope.StepWithRepair`。Repair 只重寫本 attempt 的報告，不重做外部寫入，這條只寫在 engine 的 repair 派送（`StepSpec.RepairKeepsWork`，寫入型 Step 設定；對模型行為的效果未經 live 驗證），不在 Step requirements 重複；receipt 核對只對最終 contract 執行一次，被拒 attempt 的本機 head 不核對（本機 commit 只有一個 worktree HEAD，最終核對已涵蓋）：它攔得下回報的 head 與 worktree HEAD 不一致（謊報），攔不下 repair 中重做的寫入（新 push 產生新 commit，回報仍會一致），也攔不下重複的 thread reply、重複的 top-level comment 回覆或重開的 PR，這些是承認的殘餘風險；前幾次被拒的 attempt 若有外部副作用，其 receipt 只有在最終 contract 承載時才會被核對，A3 被拒發布中的 PR receipt 是否核對，由 C2b 決定。engine 預設的 repair 派送文字要求 Agent 先執行 request.prompt 的任務，與「repair 只重寫報告」相衝突；設定 `RepairKeepsWork` 的 Step 改用不重做任務與寫入的開頭句，其模型行為尚待 live 驗證，驗證前重做寫入仍列為殘餘風險。含外部寫入的 Step（A3 起；A1 只做本機 commit，不適用）的任何失敗（repair 預算用盡（contract identity 不符屬 repair 範圍）、逾時、receipt 身分不符等）都是執行失敗；此時 Controller 從自有 worktree 讀出目前 branch，再以唯讀 GET 查對應的 PR，在失敗報告中交代已存在的外部物件，不自動撤銷。
 
@@ -244,6 +244,7 @@ R6 之前，`review.execute` 是單一函式，且包含以下綁定，直接呼
 | C6 | 移除 E：comment 清理（`commentCleanup`，bytes 不變）併入 D 每一輪的 requirements，收斂輪之後直接做最後快照與 final summary。已落地：刪除 `cleanup.v1`、清理者的角色與模型，以及 `runPush` 只為 E 加入的 session 關閉回報與派送前 HEAD 不符的型別（修正 Step 零行為）；`summary.v1` 刪除 `cleanup` 欄位與兩種明示句，`external-objects.v1` 的 `step` 刪除 `cleanup`，兩者原地修改形狀；准入預留 150 分鐘（C4d 為 170 分鐘；這是准入時點的行為變更：剩餘時間在 150 至 170 分鐘之間時，現在會再開一輪）；最壞會計 19 sessions／66 attempts（`TestConvergeLimits`）；收斂之後、最後快照之前取消時不再移除 worktree（先前 `finish` 回傳 nil 錯誤而設定移除旗標，終態同為 Cancelled）。未經 live 驗證，見 [VERIFICATION](VERIFICATION.md) 第 6 節 | C4d |
 | C7 | 授權 D 回覆 PR 的 top-level comments：`code-change.converge.v1` 的 `comment_replies`（新 comment 與被回覆 comments 的 REST ID）、收斂輪 Step requirements、每個 ID 一次 issue comment GET 的唯讀核對，回報 top-level 回覆的輪不終止。PR 狀態快照不加 top-level comments，是否需要回覆由收斂者讀取並判斷。已落地，未經 live 驗證，見 [VERIFICATION](VERIFICATION.md) 第 6 節 | C6 |
 | C8 | 處置多一個 `partial`（`code-change.publish.v1` 與 `code-change.fix.v1`；fixed 為整個 finding 已處理，partial 為處理了一部分並寫出剩下什麼），C 多讀 `review-basic`、`review-consistency`、`publish` 三個 Inputs，並以 `pre_pr_checks` 回報對 A3 每個 fixed 或 partial 處置在 head 上的核對（verdict holds、partial、does_not_hold；不成立時的 action）。行為變更：(a) `pre_pr_checks` 為必填，舊形狀的 fix contract 由 schema 拒收；(b) verdict 為 holds 時不得有 action，其他 verdict 必須有（schema）；(c) Go 核對恰好每個 fixed 或 partial 的處置一筆，沒有其他處置的核對（新的拒絕條件，可 repair）；(d) C 派送前多讀 `publish` 的 Ref，讀取失敗時以 `pull-request` 為 Final；(e) 兩個 schema 的 action 多接受 `partial`（放寬，Go 端只有 C 的覆蓋核對讀 action）。repo 外讀這些 contract 的私有 skill 是否假設 action 只有兩個值未核對。已落地，未經 live 驗證（見 VERIFICATION 第 6 節） | C7 |
+| C9 | 停滯的收斂輪提早結束：一輪沒有 push、thread 動作、rerun 與 top-level 回覆，且輪後讀到的 head 等於快照的 head 時為安靜；連續兩輪安靜、都沒有宣稱收斂、兩輪快照之前的等待都 settled、輪後讀到的 PR `updated_at` 等於本輪快照的值，且兩輪快照顯示相同的 PR 狀態（不計等待細節與讀取時間；check runs、statuses、未解 threads 不計順序；含 PR 的 `updated_at`，快照本身不記 comment 與 review，依目前所知 GitHub 在這些活動時更新 `updated_at`）時記 root 的 `stalled`，引用後一輪的報告與兩輪快照，以 `errNotConverged` 結束，之後照常做最後快照與 summary。前提（假設）：第二輪拿到與第一輪相同的狀態而沒有改變任何事，第三輪也不會；殘餘風險見第 3 節。行為變更：(a) 新的結束方式，早於輪數上限；(b) `code-change.pr-state.v1` 的 `pull_request.updated_at` 為必填，GitHub 的回應沒有它時是快照讀取失敗；(c) 收斂者在快照裡多看到 `updated_at`，requirements 不變；(d) `code-change.summary.v1` 的 `rounds_end` 多一個值 `stalled`；(e) 未收斂的 Decision 可引用兩份快照。`updated_at` 因其他原因（label、PR 描述、review request）更新時只會讓停滯晚一點判定。已落地，未經 live 驗證（見 VERIFICATION 第 6 節） | C8 |
 
 共用單元（R6 至 R9）只交付政策無關的核心與原 consumer 的遷移；新 consumer 才需要的政策分支（可寫 worktree 的 fetch、GraphQL 查詢、寫入型 Step 的 receipt 核對）在第一個使用它的 C 單元落地並於該處驗收，不在共用單元預造。
 
@@ -308,7 +309,7 @@ C4 決定（初值，待 live 調整）：
 | 時間准入 | 靜置含在等待上限內；單輪 80 分鐘（含輪後讀取 10）、尾段 70 分鐘（等待 30、最後快照 10、summary 10、餘量 20）；剩餘不到 150 分鐘不開新一輪；receipt 讀取、repair 與嚴格關閉只靠餘量；`DisableRunTimeout` 為真時不做時間准入（同 triage）；sessions／attempts 的最壞值以 `TestConvergeLimits` 釘住（完整流程、真實限額），不做執行期額度准入 |
 | PR 在 D 期間不再 open | 以 `errPullRequestNotOpen` 結束 D，summary 為 Final |
 | D 身分或 receipt 不符 | `external-objects` 為 Final，不做最後快照與 summary |
-| 未收斂 | 交付 summary 為 Final，以 `errNotConverged` 結束（Failed、exit 1），輪數用盡與時間准入不足共用；worktree 依第 2 節「工作區」的保留規則處理 |
+| 未收斂 | 交付 summary 為 Final，以 `errNotConverged` 結束（Failed、exit 1），停滯、輪數用盡與時間准入不足共用；worktree 依第 2 節「工作區」的保留規則處理 |
 | 品質掃描 | schema 要求 `quality-scan` 恰好一項；`skipped` 只允許預先列舉的 id 且必有 reason，不得算作通過 |
 | thread receipt | GraphQL node ID；核對屬於該 PR、`isResolved`、reply 出現在 thread 的留言中 |
 | CI rerun | 只授權 GitHub Actions run 的 rerun；核對 run 屬於目標 repo、`head_branch` 為記錄的 branch、`run_attempt >= 2` |

@@ -149,9 +149,16 @@ func (f *fixture) seam(as agents) agents {
 
 // roundBehavior is what the fake converger does in one round: claim
 // convergence, push a commit, take in the branch's newer commits by a fast
-// forward and report them as its commit, or have someone else push to the
-// branch.
-type roundBehavior struct{ claim, push, adopt, moved bool }
+// forward and report them as its commit, have someone else push to the
+// branch, have a comment arrive (the pull request's updated_at changes from
+// the next read on), or rerun a run.
+type roundBehavior struct{ claim, push, adopt, moved, comment, rerun bool }
+
+// commentArrives changes the pull request's updated_at from the next read
+// on to a value of round, as a comment arriving in that round would.
+func (f *fixture) commentArrives(t *testing.T, round int) {
+	f.writeJSON(t, "pr-patch.json", map[string]any{"updated_at": fmt.Sprintf("2001-02-03T05:00:%02dZ", round)})
+}
 
 func (f *fixture) behave(rounds ...roundBehavior) func(t *testing.T, c agentCall) string {
 	return func(t *testing.T, c agentCall) string {
@@ -167,6 +174,13 @@ func (f *fixture) behave(rounds ...roundBehavior) func(t *testing.T, c agentCall
 		}
 		if b.moved {
 			f.setOriginBranch(workBranch, f.originTip(workBranch))
+		}
+		if b.comment {
+			f.commentArrives(t, c.task.Round)
+		}
+		if b.rerun {
+			f.setRun(t, 42, runJSON("owner/repo", workBranch, 2))
+			data["ci_reruns"] = []any{map[string]any{"run_id": 42}}
 		}
 		writeCandidate(t, c, data)
 		return ""
@@ -294,6 +308,64 @@ func TestConvergeTermination(t *testing.T) {
 	}
 }
 
+// A quiet round stalls the rounds only after a quiet round before it, with
+// both waits settled, no update of the pull request during the round, and
+// the same state in both snapshots, whatever the waits' details, the read
+// time and the order of check runs, statuses and threads; updated_at or any
+// other recorded value differing is another state.
+func TestStalls(t *testing.T) {
+	str := func(v string) *string { return &v }
+	const updated = "2001-02-03T04:05:06Z"
+	base := func() prStateRecord {
+		return prStateRecord{
+			Wait: waitObserved{Outcome: "settled", StartedAt: "a", EndedAt: "b", Polls: 2}, ObservedAt: "c",
+			PullRequest:       pullStateObserved{Number: 1, State: "open", HeadSHA: strings.Repeat("a", 40), UpdatedAt: updated},
+			CheckRuns:         []checkRunObserved{{ID: 1, Status: "completed", Conclusion: str("success")}, {ID: 2, Status: "completed", Conclusion: str("failure")}},
+			Statuses:          []statusObserved{{Context: "a", State: "success"}, {Context: "b", State: "failure"}},
+			UnresolvedThreads: []threadObserved{{ID: "PRRT_1"}, {ID: "PRRT_2"}},
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		// change changes the second round's state; noPrevious says the
+		// round before was not quiet; after is the read after the round.
+		change     func(*prStateRecord)
+		noPrevious bool
+		after      string
+		want       bool
+	}{
+		{"same", func(*prStateRecord) {}, false, updated, true},
+		{"wait-details-and-read-time", func(s *prStateRecord) { s.Wait, s.ObservedAt = waitObserved{Outcome: "settled", Polls: 9}, "d" }, false, updated, true},
+		{"order", func(s *prStateRecord) {
+			slices.Reverse(s.CheckRuns)
+			slices.Reverse(s.Statuses)
+			slices.Reverse(s.UnresolvedThreads)
+		}, false, updated, true},
+		{"previous-not-quiet", func(*prStateRecord) {}, true, updated, false},
+		{"wait-timed-out", func(s *prStateRecord) { s.Wait.Outcome = "timed_out" }, false, updated, false},
+		{"updated-during-the-round", func(*prStateRecord) {}, false, "2001-02-03T04:05:07Z", false},
+		{"updated-between-the-snapshots", func(s *prStateRecord) { s.PullRequest.UpdatedAt = "2001-02-03T04:05:07Z" }, false, "2001-02-03T04:05:07Z", false},
+		{"conclusion", func(s *prStateRecord) { s.CheckRuns[1].Conclusion = str("success") }, false, updated, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			previous, state := base(), base()
+			tc.change(&state)
+			p := &previous
+			if tc.noPrevious {
+				p = nil
+			}
+			if got := stalls(p, state, pullRequest{UpdatedAt: tc.after}); got != tc.want {
+				t.Fatalf("stalls = %t, want %t", got, tc.want)
+			}
+		})
+	}
+	previous := base()
+	previous.Wait.Outcome = "timed_out"
+	if stalls(&previous, base(), pullRequest{UpdatedAt: updated}) {
+		t.Fatal("stalls after a round whose wait timed out")
+	}
+}
+
 // Admission is the run's creation plus its RunTimeout, a wall-clock
 // estimate of the run deadline, less now, against the reserve; without a
 // run deadline every round is admitted.
@@ -321,14 +393,17 @@ func TestConvergeAdmitted(t *testing.T) {
 	}
 }
 
-// The rounds end unconverged at the round cap, here 2, with
-// rounds-exhausted, or once a round is not admitted, the run deadline
-// leaving less than the reserve at the time the round policy's clock gives,
-// with rounds-not-admitted. The Decision cites the last accepted report,
-// the fix contract when no round was admitted, and the last snapshot; the
-// final snapshot is still taken, the summary is the Final and the run fails
-// with errNotConverged. A run without a deadline admits rounds the clock
-// puts past it.
+// The rounds end unconverged at the round cap, here 2 or 3, with
+// rounds-exhausted; once two quiet rounds in a row read the same pull
+// request state, with stalled; or once a round is not admitted, the run
+// deadline leaving less than the reserve at the time the round policy's
+// clock gives, with rounds-not-admitted. A rerun between two quiet rounds,
+// a comment arriving before the second round's snapshot and one arriving
+// during that round each keep the rounds going. The Decision cites the last
+// accepted report, the fix contract when no round was admitted, and the
+// last snapshot, both snapshots for stalled; the final snapshot is still
+// taken, the summary is the Final and the run fails with errNotConverged.
+// A run without a deadline admits rounds the clock puts past it.
 func TestConvergeRoundsEnd(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -344,6 +419,10 @@ func TestConvergeRoundsEnd(t *testing.T) {
 		want           string
 	}{
 		{"round-cap", 2, 0, false, []roundBehavior{{push: true}, {}}, "round-002-converge", "rounds-exhausted", []string{"round-002-converge", "round-002-snapshot"}, " within the round cap of 2"},
+		{"stalled", 10, 0, false, []roundBehavior{{}, {}}, "round-002-converge", "stalled", []string{"round-002-converge", "round-001-snapshot", "round-002-snapshot"}, ": rounds 1 and 2 reported no write and their snapshots show the same pull request state"},
+		{"rerun-between-quiet-rounds", 3, 0, false, []roundBehavior{{}, {rerun: true}, {}}, "round-003-converge", "rounds-exhausted", []string{"round-003-converge", "round-003-snapshot"}, " within the round cap of 3"},
+		{"comment-before-second-snapshot", 2, 0, false, []roundBehavior{{comment: true}, {}}, "round-002-converge", "rounds-exhausted", []string{"round-002-converge", "round-002-snapshot"}, " within the round cap of 2"},
+		{"comment-during-second-round", 2, 0, false, []roundBehavior{{}, {comment: true}}, "round-002-converge", "rounds-exhausted", []string{"round-002-converge", "round-002-snapshot"}, " within the round cap of 2"},
 		{"no-round-admitted", 10, 1, false, nil, "fix", "rounds-not-admitted", []string{"fix"}, ": the run deadline leaves less than 2h30m0s for round 1"},
 		{"second-round-not-admitted", 10, 2, false, []roundBehavior{{push: true}}, "round-001-converge", "rounds-not-admitted", []string{"round-001-converge", "round-001-snapshot"}, ": the run deadline leaves less than 2h30m0s for round 2"},
 		{"no-run-deadline", 10, 1, true, []roundBehavior{{}, {claim: true}}, "round-002-converge", "converged", []string{"round-002-converge", "round-002-snapshot"}, ""},
@@ -1031,6 +1110,9 @@ func TestConvergeContractRepair(t *testing.T) {
 	next := 0
 	a := f.run(t, f.seam(agents{converge: func(t *testing.T, c agentCall) string {
 		data := f.convergeWork(t, c, true, "no_change")
+		// A comment each round keeps the rounds that do not claim
+		// convergence from stalling.
+		f.commentArrives(t, c.task.Round)
 		if rounds[c.task.Round]++; rounds[c.task.Round] <= 2 && next < len(variants) {
 			variants[next].bad(data)
 			wrote[next] = c.n
@@ -1234,6 +1316,8 @@ func TestConvergeLimits(t *testing.T) {
 				if c.task.Round == 10 {
 					writeCandidate(t, c, rejected)
 				} else {
+					// A comment each round keeps the rounds from stalling.
+					f.commentArrives(t, c.task.Round)
 					writeCandidate(t, c, f.convergeWork(t, c, false, "no_change"))
 				}
 			}

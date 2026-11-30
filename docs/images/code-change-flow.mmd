@@ -76,7 +76,9 @@ flowchart TD
         ADM -- yes --> WAIT --> OPEN
         OPEN -- yes --> SKL --> PD --> CV --> RCV
         RCV -- ok --> TERM
-        TERM -- "no: next round" --> ADM
+        STALL{"this round and the last both quiet:<br/>no_change, no thread action, rerun or comment reply, head unchanged,<br/>both waits settled, PR not updated during this round,<br/>and their snapshots show the same PR state, updated_at included?"}
+        TERM -- "no" --> STALL
+        STALL -- "no: next round" --> ADM
         XIT(["round ends early, the summary still follows"])
         OPEN -. "no" .-> XIT
         WAIT -. "state read failed" .-> XIT
@@ -84,8 +86,9 @@ flowchart TD
     end
     RC -- ok --> ADM
 
-    ENDR(["rounds end, named by kind:<br/>converged, rounds exhausted, not admitted, PR not open,<br/>state read failed, round failed"])
+    ENDR(["rounds end, named by kind:<br/>converged, stalled, rounds exhausted, not admitted, PR not open,<br/>state read failed, round failed"])
     TERM -- yes --> ENDR
+    STALL -- yes --> ENDR
     XIT -.-> ENDR
     ADM -. no .-> ENDR
 
@@ -106,7 +109,7 @@ flowchart TD
     classDef judge fill:#e6f4ea,stroke:#2e7d32,color:#000;
     classDef out fill:#f1f1f1,stroke:#555555,color:#000;
     class L1,START,PRE,WT,INP,SNAP,PRR,CC,BA,WAIT,SKL,PD,XIT,ENDR,FIN ctl;
-    class L2,R1,CHK2,R3,BR,RC,ADM,OPEN,RCV,TERM ctl;
+    class L2,R1,CHK2,R3,BR,RC,ADM,OPEN,RCV,TERM,STALL ctl;
     class L3,A1,A3,BP,C,CV work;
     class L4,A2a,A2b,B1,B2,B3,BV judge;
     class L5,GAPS,OUT,EXT,EARLY,NOFIN out;

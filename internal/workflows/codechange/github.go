@@ -20,8 +20,10 @@ type pullRequest struct {
 	State   string `json:"state"`
 	Draft   *bool  `json:"draft"`
 	Merged  *bool  `json:"merged"`
-	Base    prSide `json:"base"`
-	Head    prSide `json:"head"`
+	// UpdatedAt is GitHub's last update time of the pull request.
+	UpdatedAt string `json:"updated_at"`
+	Base      prSide `json:"base"`
+	Head      prSide `json:"head"`
 }
 
 type prSide struct {

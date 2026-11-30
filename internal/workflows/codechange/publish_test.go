@@ -37,7 +37,7 @@ func (f *fixture) openPull(t *testing.T, branch string) int {
 		t.Fatal(err)
 	}
 	n := len(entries) + 1
-	raw, err := json.Marshal(map[string]any{"number": n, "html_url": pullURL(n), "state": "open", "draft": false, "merged": false,
+	raw, err := json.Marshal(map[string]any{"number": n, "html_url": pullURL(n), "state": "open", "draft": false, "merged": false, "updated_at": "2001-02-03T04:05:06Z",
 		"base": map[string]any{"ref": "main", "repo": map[string]any{"full_name": "owner/repo"}},
 		"head": map[string]any{"ref": branch, "sha": f.originTip(branch), "repo": map[string]any{"full_name": "owner/repo"}}})
 	if err != nil {

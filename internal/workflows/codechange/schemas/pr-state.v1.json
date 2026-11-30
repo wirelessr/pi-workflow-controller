@@ -98,7 +98,8 @@
         "merged",
         "head_sha",
         "head_ref",
-        "base_ref"
+        "base_ref",
+        "updated_at"
       ],
       "properties": {
         "number": {
@@ -127,6 +128,11 @@
         },
         "base_ref": {
           "type": "string"
+        },
+        "updated_at": {
+          "description": "GitHub's last update time of the pull request, as GitHub gave it",
+          "type": "string",
+          "minLength": 1
         }
       }
     },
