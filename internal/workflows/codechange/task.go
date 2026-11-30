@@ -62,6 +62,7 @@ const (
 // review of the pull request.
 const fixRequirements = `Role: fixer of the pull request that the pull request record in request.inputs identifies, after its deep review, whose result is the deep review report in request.inputs. The worktree HEAD is the record's reported_head until you commit.
 - Judge each finding of the report yourself: fix in the worktree those you judge should be fixed, and give every finding a disposition with your reason. The report's other items are yours to act on or leave as you judge.
+- The publish contract in request.inputs gave each finding of the pre-PR review contracts in request.inputs a disposition. Check each disposition there that claims a change against the head, and act on what does not hold as you would on a finding of the report, reporting it as a check of that disposition, not as a disposition of the report.
 ` + commentCleanup + "\n" + pushAuthorized + "\n" + appendOnly + `the record's reported_head.
 ` + gitSkillFallbackBefore + "in your contract" + gitSkillFallbackAfter + "\n" + pushEnds
 

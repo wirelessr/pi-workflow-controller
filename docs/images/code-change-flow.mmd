@@ -59,7 +59,7 @@ flowchart TD
 
     subgraph CG["C: fix"]
         CC(["before dispatch: HEAD is the reported head"])
-        C["fresh fixer: triage every confirmed finding, one disposition each<br/>fix, comment cleanup, push on top of the reviewed head<br/>or report no_change"]
+        C["fresh fixer: triage every confirmed finding, one disposition each<br/>check each pre-PR disposition claimed fixed or partial at the head<br/>fix, comment cleanup, push on top of the reviewed head<br/>or report no_change"]
         RC{"receipt: new commit built on the reviewed head, or no_change<br/>PR still open at that head or below it<br/>strict close, HEAD re-read"}
         CC --> C --> RC
     end

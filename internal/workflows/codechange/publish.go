@@ -167,15 +167,22 @@ func reviewFindings(ctx context.Context, r *engine.Run, reviews []contract.Ref) 
 // checkDispositions is the correction Step's coverage check, keyed by
 // review role and ID.
 func checkDispositions(v published, findingKeys []disposition) error {
-	return checkCoverage(v.Dispositions, findingKeys, func(d disposition) string { return fmt.Sprintf("review %q id %q", d.Review, d.ID) },
-		"is not a finding of that review; want only findings of the review contracts in request.feedback.refs")
+	return checkCoverage("dispositions", "disposition per finding", v.Dispositions, findingKeys, dispositionName,
+		always[disposition]("is not a finding of that review; want only findings of the review contracts in request.feedback.refs"))
 }
 
-// checkCoverage is the acceptance a repair can fix: exactly one of got for
-// each key of want and none for anything else. name is a key as a
-// diagnostic shows it and unknown says why a key outside want is rejected.
-// What a disposition says is not judged.
-func checkCoverage[K comparable](got, want []K, name func(K) string, unknown string) error {
+// always is an unknown-key reason that does not depend on the key.
+func always[K any](reason string) func(K) string { return func(K) string { return reason } }
+
+// dispositionName is a disposition key as a diagnostic shows it.
+func dispositionName(d disposition) string { return fmt.Sprintf("review %q id %q", d.Review, d.ID) }
+
+// checkCoverage is the acceptance a repair can fix: exactly one item of the
+// contract's field for each key of want and none for anything else. got are
+// the field's items as keys, per names what one item covers, name is a key
+// as a diagnostic shows it and unknown says why a key outside want is
+// rejected. What an item says is not judged.
+func checkCoverage[K comparable](field, per string, got, want []K, name, unknown func(K) string) error {
 	wanted := map[K]bool{}
 	for _, k := range want {
 		wanted[k] = true
@@ -185,16 +192,16 @@ func checkCoverage[K comparable](got, want []K, name func(K) string, unknown str
 	for i, d := range got {
 		switch j, ok := seen[d]; {
 		case !wanted[d]:
-			errs = append(errs, fmt.Errorf("dispositions[%d]: got %s, which %s", i, name(d), unknown))
+			errs = append(errs, fmt.Errorf("%s[%d]: got %s, which %s", field, i, name(d), unknown(d)))
 		case ok:
-			errs = append(errs, fmt.Errorf("dispositions[%d]: got %s, which dispositions[%d] already covers; want exactly one disposition per finding", i, name(d), j))
+			errs = append(errs, fmt.Errorf("%s[%d]: got %s, which %s[%d] already covers; want exactly one %s", field, i, name(d), field, j, per))
 		default:
 			seen[d] = i
 		}
 	}
 	for _, k := range want {
 		if _, ok := seen[k]; !ok {
-			errs = append(errs, fmt.Errorf("dispositions: got none for %s; want exactly one disposition per finding", name(k)))
+			errs = append(errs, fmt.Errorf("%s: got none for %s; want exactly one %s", field, name(k), per))
 		}
 	}
 	return errors.Join(errs...)

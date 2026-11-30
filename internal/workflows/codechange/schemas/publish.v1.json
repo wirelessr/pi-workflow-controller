@@ -39,9 +39,10 @@
             "minLength": 1
           },
           "action": {
-            "description": "fixed: changed in a commit of this Step. not_fixed: left as it is",
+            "description": "fixed: the whole finding addressed in a commit of this Step. partial: part of it addressed in a commit of this Step, the reason naming what remains and why. not_fixed: left as it is",
             "enum": [
               "fixed",
+              "partial",
               "not_fixed"
             ]
           },

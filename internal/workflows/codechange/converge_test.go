@@ -106,7 +106,10 @@ func (f *fixture) convergeSeam(ctx context.Context, r *engine.Run, in engine.Inp
 // the correction Step that does not run, and the real fix Step. The fix
 // Step's deep review report is a stand-in, the pull request record, which
 // holds no findings: the deep review does not run, and the fixer only reads
-// the report's finding IDs.
+// the report's finding IDs. The same record stands in for the pre-PR
+// reviews and the publish contract, which hold no dispositions, only for
+// the fix Step: the summary reads a publish output as an accepted publish
+// report, which these runs, like those without a correction Step, have not.
 func (f *fixture) throughFix(ctx context.Context, r *engine.Run, in engine.Input) (prepared, engine.Result, error) {
 	p, err := prepare(ctx, r, in, f.piCWD, f.skills, f.fileSource())
 	if err != nil {
@@ -124,8 +127,14 @@ func (f *fixture) throughFix(ctx context.Context, r *engine.Run, in engine.Input
 	if err != nil {
 		return p, result, err
 	}
-	result.Outputs["pull-request"], result.Outputs[deepReviewName+"-report"] = ref, ref
+	standIns := []string{"review-basic", "review-consistency", "publish"}
+	for _, key := range append([]string{"pull-request", deepReviewName + "-report"}, standIns...) {
+		result.Outputs[key] = ref
+	}
 	result, err = fix(ctx, r, p, f.piCWD, result)
+	for _, key := range standIns {
+		delete(result.Outputs, key)
+	}
 	return p, result, err
 }
 
@@ -1157,7 +1166,7 @@ func TestConvergeSkillsExpanded(t *testing.T) {
 // constant they share with other Steps shows up here and is made on purpose.
 func TestFixRequirementsUnchanged(t *testing.T) {
 	sum := sha256.Sum256([]byte(baselineRequirements + "\n\n" + fixRequirements))
-	if got := hex.EncodeToString(sum[:]); got != "749731847fc156aaf35166740816d67a5fa3fc1b7abe349fe374452fae7e9a16" {
+	if got := hex.EncodeToString(sum[:]); got != "0717b67ca21b6c2def73fcb08b30b6bf0f01048cf92482a889d149cadee0a248" {
 		t.Fatalf("fix requirements sha256 %s", got)
 	}
 }

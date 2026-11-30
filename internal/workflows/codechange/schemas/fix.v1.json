@@ -1,11 +1,12 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://pi-workflow-controller.local/schemas/code-change/fix.v1.json",
-  "description": "The fixer's triage of the deep review report and its fixes: a disposition for every finding of the report, notes on the rest, the change and the pushed head",
+  "description": "The fixer's triage of the deep review report and its fixes: a disposition for every finding of the report, a check of every pre-PR finding the publish contract marked fixed or partial, notes on the rest, the change and the pushed head",
   "type": "object",
   "additionalProperties": false,
   "required": [
     "dispositions",
+    "pre_pr_checks",
     "notes",
     "correction",
     "head"
@@ -29,9 +30,10 @@
             "minLength": 1
           },
           "action": {
-            "description": "fixed: changed in a commit of this Step. not_fixed: left as it is",
+            "description": "fixed: the whole finding addressed in a commit of this Step. partial: part of it addressed in a commit of this Step, the reason naming what remains and why. not_fixed: left as it is",
             "enum": [
               "fixed",
+              "partial",
               "not_fixed"
             ]
           },
@@ -40,6 +42,72 @@
             "type": "string",
             "minLength": 1
           }
+        }
+      }
+    },
+    "pre_pr_checks": {
+      "description": "Exactly one item for each disposition in the publish contract in request.inputs whose action is fixed or partial, identified by its review and id; empty when it has none",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "review",
+          "id",
+          "verdict",
+          "reason"
+        ],
+        "properties": {
+          "review": {
+            "description": "The review of the disposition in the publish contract",
+            "enum": [
+              "basic",
+              "consistency"
+            ]
+          },
+          "id": {
+            "description": "The id of the disposition in the publish contract",
+            "type": "string",
+            "minLength": 1
+          },
+          "verdict": {
+            "description": "What the head shows of that disposition against its finding. holds: the head does what the disposition says. partial: it does part of it. does_not_hold: it does not",
+            "enum": [
+              "holds",
+              "partial",
+              "does_not_hold"
+            ]
+          },
+          "action": {
+            "description": "What this Step did about what does not hold, as the action of a disposition: required when the verdict is partial or does_not_hold, not allowed when it is holds",
+            "enum": [
+              "fixed",
+              "partial",
+              "not_fixed"
+            ]
+          },
+          "reason": {
+            "description": "What in the head supports the verdict, and for an action why it was taken",
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "if": {
+          "properties": {
+            "verdict": {
+              "const": "holds"
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "action": false
+          }
+        },
+        "else": {
+          "required": [
+            "action"
+          ]
         }
       }
     },

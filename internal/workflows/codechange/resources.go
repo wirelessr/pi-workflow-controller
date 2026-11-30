@@ -28,7 +28,8 @@ const PublishSchema = "code-change.publish.v1"
 const PullRequestSchema = "code-change.pull-request.v1"
 
 // FixSchema is the fix Step's dispositions of the deep review report's
-// findings and its push receipt.
+// findings, its checks of the publish dispositions that claim a change, and
+// its push receipt.
 const FixSchema = "code-change.fix.v1"
 
 // ExternalObjectsSchema is the Controller record of what exists after a

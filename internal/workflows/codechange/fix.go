@@ -3,6 +3,7 @@ package codechange
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -22,8 +23,44 @@ type findingID struct {
 
 // fixed is the part of the fix Step's contract the Controller checks.
 type fixed struct {
-	Dispositions []findingID `json:"dispositions"`
+	Dispositions []findingID   `json:"dispositions"`
+	PrePRChecks  []disposition `json:"pre_pr_checks"`
 	pushed
+}
+
+// publishedActions is the part of the publish contract the fix Step's
+// coverage check reads: each disposition's key and action.
+type publishedActions struct {
+	Dispositions []struct {
+		disposition
+		Action string `json:"action"`
+	} `json:"dispositions"`
+}
+
+// claimedFixes are the keys of the publish dispositions that the fixer
+// checks at the head, and the action of every disposition, for the
+// diagnostic of a check of any other.
+func claimedFixes(v publishedActions) ([]disposition, map[disposition]string) {
+	var keys []disposition
+	actions := map[disposition]string{}
+	for _, d := range v.Dispositions {
+		actions[d.disposition] = d.Action
+		if d.Action == "fixed" || d.Action == "partial" {
+			keys = append(keys, d.disposition)
+		}
+	}
+	return keys, actions
+}
+
+// unclaimed says why a check of key is rejected: the publish contract has no
+// such disposition, or its disposition claims no change.
+func unclaimed(actions map[disposition]string) func(disposition) string {
+	return func(key disposition) string {
+		if action, ok := actions[key]; ok {
+			return fmt.Sprintf("is a disposition of the publish contract in request.inputs with action %q; want only its fixed or partial dispositions", action)
+		}
+		return "is not a disposition of the publish contract in request.inputs; want only its fixed or partial dispositions"
+	}
 }
 
 // reportFindings is the only part of the deep review report this workflow
@@ -51,16 +88,24 @@ func fix(ctx context.Context, r *engine.Run, p prepared, piCWD string, reviewed 
 	if err != nil {
 		return failed, err
 	}
+	pub, err := engine.Decode[publishedActions](ctx, r, outputs["publish"])
+	if err != nil {
+		return failed, err
+	}
+	claimed, actions := claimedFixes(pub)
 	prompt, err := json.Marshal(task{Role: "fixer", Requirements: baselineRequirements + "\n\n" + fixRequirements, Worktree: p.worktree.repo.Worktree()})
 	if err != nil {
 		return failed, err
 	}
 	_, result, err := runPush(ctx, r, p, pr, pr.ReportedHead, pushStep{scope: r.Root(), key: "fix", output: "fix", step: "fix", at: "the fix Step",
 		role: engine.RoleSpec{Name: fixRole, Model: implementModel, CWD: piCWD}, who: "fixer", decision: "fix-verified", prompt: string(prompt),
-		inputs: []contract.Ref{p.input, outputs["implement"], outputs["pull-request"], report}, schema: FixSchema, timeout: fixTimeout},
+		inputs: []contract.Ref{p.input, outputs["implement"], outputs["pull-request"], report, outputs["review-basic"], outputs["review-consistency"], outputs["publish"]},
+		schema: FixSchema, timeout: fixTimeout},
 		outputs, failed, func(v fixed) error {
-			return checkCoverage(v.Dispositions, found.Findings, func(f findingID) string { return fmt.Sprintf("id %q", f.ID) },
-				"is not a finding of the deep review report in request.inputs; want only its findings")
+			return errors.Join(
+				checkCoverage("dispositions", "disposition per finding", v.Dispositions, found.Findings, func(f findingID) string { return fmt.Sprintf("id %q", f.ID) },
+					always[findingID]("is not a finding of the deep review report in request.inputs; want only its findings")),
+				checkCoverage("pre_pr_checks", "check per fixed or partial disposition", v.PrePRChecks, claimed, dispositionName, unclaimed(actions)))
 		}, nil)
 	if err != nil {
 		return result, err

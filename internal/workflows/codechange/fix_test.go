@@ -40,12 +40,37 @@ func reportIDs(t *testing.T, c agentCall) []string {
 	return ids
 }
 
-func fixData(ids []string, correction, head string) map[string]any {
+// claimedChecks reads the publish contract in c's inputs as the fixer does
+// and finds that every disposition claiming a change holds.
+func claimedChecks(t *testing.T, c agentCall) []map[string]any {
+	t.Helper()
+	var envelope struct {
+		Data struct {
+			Dispositions []struct {
+				Review string `json:"review"`
+				ID     string `json:"id"`
+				Action string `json:"action"`
+			} `json:"dispositions"`
+		} `json:"data"`
+	}
+	if err := protocol.ReadJSON(c.request.Inputs[6].Path, &envelope); err != nil {
+		t.Fatal(err)
+	}
+	checks := []map[string]any{}
+	for _, d := range envelope.Data.Dispositions {
+		if d.Action == "fixed" || d.Action == "partial" {
+			checks = append(checks, map[string]any{"review": d.Review, "id": d.ID, "verdict": "holds", "reason": "The head does it"})
+		}
+	}
+	return checks
+}
+
+func fixData(ids []string, checks []map[string]any, correction, head string) map[string]any {
 	dispositions := []map[string]any{}
 	for _, id := range ids {
 		dispositions = append(dispositions, map[string]any{"id": id, "action": "not_fixed", "reason": "Not worth changing"})
 	}
-	return map[string]any{"dispositions": dispositions, "notes": []string{}, "correction": correction, "head": head}
+	return map[string]any{"dispositions": dispositions, "pre_pr_checks": checks, "notes": []string{}, "correction": correction, "head": head}
 }
 
 // fixWork is the fake fixer's work: committed commits in the worktree and
@@ -58,7 +83,7 @@ func (f *fixture) fixWork(t *testing.T, c agentCall, correction string) map[stri
 		f.commit(t, wt, "fixed after the deep review\n")
 		f.gitIn(wt, "push", "-q", "origin", "HEAD:refs/heads/"+workBranch)
 	}
-	return fixData(reportIDs(t, c), correction, f.gitIn(wt, "rev-parse", "HEAD"))
+	return fixData(reportIDs(t, c), claimedChecks(t, c), correction, f.gitIn(wt, "rev-parse", "HEAD"))
 }
 
 // acceptFix fixes nothing.
@@ -119,7 +144,17 @@ func TestFixSucceeds(t *testing.T) {
 			var implemented, newer, pushed string
 			var checkoutAtReturn error
 			as := agents{
-				implement:  f.implementReady(&implemented),
+				implement: f.implementReady(&implemented),
+				review:    oneFinding,
+				// One pre-PR finding claimed fixed, the other partly: the
+				// fixer checks both.
+				publish: func(t *testing.T, c agentCall) string {
+					data := f.publishWork(t, c, "no_change")
+					data["dispositions"].([]map[string]any)[0]["action"] = "fixed"
+					data["dispositions"].([]map[string]any)[1]["action"] = "partial"
+					writeCandidate(t, c, data)
+					return ""
+				},
 				deepReview: findDeepReview("code-1", "code-2"),
 				fix: func(t *testing.T, c agentCall) string {
 					wt := c.task.Worktree
@@ -129,11 +164,15 @@ func TestFixSucceeds(t *testing.T) {
 						newer = f.setOriginBranch(workBranch, implemented)
 						f.gitIn(wt, "pull", "-q", "--no-rebase", "--no-edit", "origin", workBranch)
 						f.gitIn(wt, "push", "-q", "origin", "HEAD:refs/heads/"+workBranch)
-						data = fixData(reportIDs(t, c), "committed", f.gitIn(wt, "rev-parse", "HEAD"))
+						data = fixData(reportIDs(t, c), claimedChecks(t, c), "committed", f.gitIn(wt, "rev-parse", "HEAD"))
 					} else {
 						data = f.fixWork(t, c, tc.correction)
 					}
 					data["dispositions"].([]map[string]any)[0]["action"] = "fixed"
+					data["dispositions"].([]map[string]any)[1]["action"] = "partial"
+					checks := data["pre_pr_checks"].([]map[string]any)
+					checks[0]["verdict"], checks[0]["action"] = "partial", "partial"
+					checks[1]["verdict"], checks[1]["action"] = "does_not_hold", "not_fixed"
 					pushed = data["head"].(string)
 					writeCandidate(t, c, data)
 					return ""
@@ -157,6 +196,14 @@ func TestFixSucceeds(t *testing.T) {
 				t.Fatalf("fixer dispatches %d", len(calls))
 			}
 			c := calls[0]
+			checks := output[struct {
+				PrePRChecks []map[string]any `json:"pre_pr_checks"`
+			}](t, a, "fix").PrePRChecks
+			wantChecks := []map[string]any{{"review": "basic", "id": "f1", "verdict": "partial", "action": "partial", "reason": "The head does it"},
+				{"review": "consistency", "id": "f1", "verdict": "does_not_hold", "action": "not_fixed", "reason": "The head does it"}}
+			if !reflect.DeepEqual(checks, wantChecks) {
+				t.Fatalf("pre_pr_checks %+v, want %+v", checks, wantChecks)
+			}
 			attempt := a.attempt(c)
 			if attempt.Scope != "root" || attempt.Key != "fix" || *attempt.Output != outputs["fix"] {
 				t.Fatalf("fix attempt scope %s key %s output %+v", attempt.Scope, attempt.Key, attempt.Output)
@@ -167,7 +214,8 @@ func TestFixSucceeds(t *testing.T) {
 			if !reflect.DeepEqual(c.task, task{Role: "fixer", Requirements: baselineRequirements + "\n\n" + fixRequirements, Worktree: a.worktree()}) {
 				t.Fatalf("fix task %+v", c.task)
 			}
-			if !reflect.DeepEqual(c.request.Inputs, []contract.Ref{outputs["input"], outputs["implement"], outputs["pull-request"], outputs["deep-review-report"]}) || c.request.Feedback != nil || c.request.Output.SchemaID != FixSchema {
+			if !reflect.DeepEqual(c.request.Inputs, []contract.Ref{outputs["input"], outputs["implement"], outputs["pull-request"], outputs["deep-review-report"],
+				outputs["review-basic"], outputs["review-consistency"], outputs["publish"]}) || c.request.Feedback != nil || c.request.Output.SchemaID != FixSchema {
 				t.Fatalf("fix request inputs %+v feedback %+v schema %s", c.request.Inputs, c.request.Feedback, c.request.Output.SchemaID)
 			}
 			// A fresh session, opened after every other one closed, and closed
@@ -258,30 +306,58 @@ func TestFixHeadMovedBeforeDispatch(t *testing.T) {
 	requireKept(t, a.run)
 }
 
-// A contract the schema or the disposition check rejects is rewritten on the
+// A contract the schema or the coverage checks reject is rewritten on the
 // same session under the RepairKeepsWork dispatch text, with the diagnostic
-// as Feedback: here an ID the report has no finding for, the diagnostic this
-// Step words itself; the missing and duplicate ones come from the check the
-// correction Step shares (TestCheckDispositions). The fixer pushes once and
-// only the final contract's receipt is checked.
+// as Feedback: the schema's rules, here an extra field and the action a
+// check's verdict requires or forbids; an ID the report has no finding for,
+// and checks of the publish dispositions (one missing, one of a disposition
+// that claims no change, one of no disposition), the diagnostics this Step
+// words itself; the missing and duplicate dispositions
+// come from the check the correction Step shares (TestCheckDispositions).
+// The fixer pushes once and only the final contract's receipt is checked.
 func TestFixRepair(t *testing.T) {
+	check := func(review, verdict string) map[string]any {
+		return map[string]any{"review": review, "id": "f1", "verdict": verdict, "reason": "r"}
+	}
 	for _, tc := range []struct {
-		name       string
+		name string
+		// prePR has each pre-PR review find f1 and the publish contract
+		// claim the basic review's fixed, leaving the consistency review's.
+		prePR      bool
 		bad        func(data map[string]any)
 		diagnostic string
 	}{
 		// The fix contract reports no branch: the record's is the one.
-		{"schema", func(data map[string]any) { data["branch"] = workBranch }, "additional properties 'branch' not allowed"},
-		{"unknown-finding", func(data map[string]any) {
+		{"schema", false, func(data map[string]any) { data["branch"] = workBranch }, "additional properties 'branch' not allowed"},
+		{"unknown-finding", false, func(data map[string]any) {
 			data["dispositions"] = append(slices.Clone(data["dispositions"].([]map[string]any)), map[string]any{"id": "code-9", "action": "fixed", "reason": "r"})
 			data["head"] = strings.Repeat("ab", 20)
 		}, `dispositions[2]: got id "code-9", which is not a finding of the deep review report in request.inputs; want only its findings`},
+		{"pre-pr-check-missing", true, func(data map[string]any) { data["pre_pr_checks"] = []map[string]any{} },
+			`pre_pr_checks: got none for review "basic" id "f1"; want exactly one check per fixed or partial disposition`},
+		{"pre-pr-check-of-not-fixed", true, func(data map[string]any) {
+			data["pre_pr_checks"] = []map[string]any{check("basic", "holds"), check("consistency", "holds")}
+		}, `pre_pr_checks[1]: got review "consistency" id "f1", which is a disposition of the publish contract in request.inputs with action "not_fixed"; want only its fixed or partial dispositions`},
+		{"pre-pr-check-of-no-disposition", true, func(data map[string]any) {
+			other := check("basic", "holds")
+			other["id"] = "f9"
+			data["pre_pr_checks"] = []map[string]any{check("basic", "holds"), other}
+		}, `pre_pr_checks[1]: got review "basic" id "f9", which is not a disposition of the publish contract in request.inputs; want only its fixed or partial dispositions`},
+		// The schema: an action only where the verdict is not holds.
+		{"pre-pr-check-without-action", true, func(data map[string]any) {
+			data["pre_pr_checks"] = []map[string]any{check("basic", "does_not_hold")}
+		}, "missing property 'action'"},
+		{"pre-pr-check-action-with-holds", true, func(data map[string]any) {
+			c := check("basic", "holds")
+			c["action"] = "fixed"
+			data["pre_pr_checks"] = []map[string]any{c}
+		}, "at '/pre_pr_checks/0/action': false schema"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
 			var implemented string
 			var good map[string]any
-			a := f.run(t, agents{
+			as := agents{
 				implement:  f.implementReady(&implemented),
 				deepReview: findDeepReview("code-1", "code-2"),
 				fix: func(t *testing.T, c agentCall) string {
@@ -295,7 +371,17 @@ func TestFixRepair(t *testing.T) {
 					writeCandidate(t, c, good)
 					return ""
 				},
-			})
+			}
+			if tc.prePR {
+				as.review = oneFinding
+				as.publish = func(t *testing.T, c agentCall) string {
+					data := f.publishWork(t, c, "no_change")
+					data["dispositions"].([]map[string]any)[0]["action"] = "fixed"
+					writeCandidate(t, c, data)
+					return ""
+				}
+			}
+			a := f.run(t, as)
 			report := a.report
 			if report.Outcome != engine.Succeeded || report.Final == nil || report.Final.Output != "summary" {
 				t.Fatalf("outcome %s failure %v final %+v", report.Outcome, report.Failure, report.Final)
@@ -367,7 +453,7 @@ func TestFixReceiptRejected(t *testing.T) {
 			f.write(filepath.Join(wt, "tracked.txt"), "rewritten after the deep review\n")
 			f.gitIn(wt, "commit", "-q", "-a", "--amend", "-m", "rewritten")
 			f.gitIn(wt, "push", "-q", "-f", "origin", "HEAD:refs/heads/"+workBranch)
-			return fixData(reportIDs(t, c), "committed", f.gitIn(wt, "rev-parse", "HEAD"))
+			return fixData(reportIDs(t, c), claimedChecks(t, c), "committed", f.gitIn(wt, "rev-parse", "HEAD"))
 		}, func(f *fixture, s state) string {
 			return "receipt mismatch: head: got " + s.head + " with correction committed, which does not have the verified head " + s.implemented + " as an ancestor; want a commit built on it"
 		}},
@@ -464,7 +550,7 @@ func TestFixFailureRecordsExternalObjects(t *testing.T) {
 			if c.request.Feedback == nil {
 				f.fixWork(t, c, "committed")
 			}
-			writeCandidate(t, c, fixData([]string{"code-9"}, "committed", f.gitIn(c.task.Worktree, "rev-parse", "HEAD")))
+			writeCandidate(t, c, fixData([]string{"code-9"}, claimedChecks(t, c), "committed", f.gitIn(c.task.Worktree, "rev-parse", "HEAD")))
 			return ""
 		},
 	})
