@@ -72,7 +72,8 @@
                   {
                     "type": "null"
                   }
-                ]
+                ],
+                "description": "The id of an item inside the target that carries one; null targets the whole result, which is how text without an id (a premise, a statement) is addressed, naming it in the question"
               }
             }
           },

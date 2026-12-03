@@ -78,12 +78,12 @@ func checkSteward(ctx context.Context, r *engine.Run, ref contract.Ref, trigger 
 		if err != nil {
 			return err
 		}
-		if !hasItemID(p.Data, *item.Target.ID) {
+		if !slices.Contains(itemIDs(p.Data), *item.Target.ID) {
 			hint := ""
 			if slices.ContainsFunc(p.Files, func(f contract.FileEntry) bool { return f.ID == *item.Target.ID }) {
 				hint = "; it is a files[] id there, not an item id: use the id of an item in its data, or a null id to target the whole contract"
 			}
-			return fmt.Errorf("%s.id: %s has no item with id %q%s", field, describeRef(item.Target.Ref), *item.Target.ID, hint)
+			return fmt.Errorf("%s.id: %s has no item with id %q%s%s", field, describeRef(item.Target.Ref), *item.Target.ID, hint, itemIDHint(p.Data))
 		}
 	}
 	cite := citations{ctx, Inputs{}, ref, p.Files}.check
@@ -100,35 +100,57 @@ func checkSteward(ctx context.Context, r *engine.Run, ref contract.Ref, trigger 
 	return checkGaps("gaps", v.Gaps)
 }
 
-// hasItemID reports whether any object inside data has the given id.
-func hasItemID(data json.RawMessage, id string) bool {
+// itemIDs returns the sorted ids of the objects inside data that carry an id
+// of their own. An object with a ref points at another contract's item.
+func itemIDs(data json.RawMessage) []string {
 	var v any
 	if json.Unmarshal(data, &v) != nil {
-		return false
+		return nil
 	}
-	var walk func(any) bool
-	walk = func(v any) bool {
+	seen := map[string]bool{}
+	var walk func(any)
+	walk = func(v any) {
 		switch x := v.(type) {
 		case map[string]any:
-			// An object with a ref points at another contract's item.
-			if _, pointer := x["ref"]; !pointer && x["id"] == id {
-				return true
+			if id, ok := x["id"].(string); ok {
+				if _, pointer := x["ref"]; !pointer {
+					seen[id] = true
+				}
 			}
 			for _, child := range x {
-				if walk(child) {
-					return true
-				}
+				walk(child)
 			}
 		case []any:
 			for _, child := range x {
-				if walk(child) {
-					return true
-				}
+				walk(child)
 			}
 		}
-		return false
 	}
-	return walk(v)
+	walk(v)
+	ids := make([]string, 0, len(seen))
+	for id := range seen {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+// maxListedIDs bounds the item ids a steward diagnostic lists.
+const maxListedIDs = 20
+
+// itemIDHint says what a steward may target in a contract: the ids it has,
+// and that content without an id is targeted through the whole contract.
+func itemIDHint(data json.RawMessage) string {
+	ids := itemIDs(data)
+	list := "none"
+	if len(ids) > 0 {
+		more := ""
+		if len(ids) > maxListedIDs {
+			more, ids = fmt.Sprintf(" and %d more", len(ids)-maxListedIDs), ids[:maxListedIDs]
+		}
+		list = strings.Join(ids, ", ") + more
+	}
+	return fmt.Sprintf("; item ids in it: %s; text without an id, such as a premise or a statement, is targeted with a null id and named in the question", list)
 }
 
 // steward is one steward call at a trigger.

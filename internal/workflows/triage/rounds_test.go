@@ -509,7 +509,7 @@ func TestRounds(t *testing.T) {
 				switch {
 				case call.Request.Feedback == nil:
 					v.Items[0].Target.ID = ptr("query-1")
-				case !strings.Contains(call.Request.Feedback.Message, `has no item with id "query-1"; it is a files[] id there, not an item id`):
+				case !strings.Contains(call.Request.Feedback.Message, `has no item with id "query-1"; it is a files[] id there, not an item id`) || !strings.Contains(call.Request.Feedback.Message, "item ids in it: "):
 					t.Errorf("repair feedback = %q", call.Request.Feedback.Message)
 				default:
 					v.Items[0].Target.ID = ptr("q1")
@@ -1334,12 +1334,26 @@ func firstEntryID(t *testing.T, ref contract.Ref) string {
 	return ""
 }
 
-func TestHasItemID(t *testing.T) {
-	data := json.RawMessage(`{"receipts":[{"id":"q1"}],"gap_dispositions":[{"gap":{"ref":{"run_id":"r"},"id":"g-other"}}]}`)
-	for id, want := range map[string]bool{"q1": true, "g-other": false, "q2": false} {
-		if got := hasItemID(data, id); got != want {
-			t.Errorf("hasItemID(%q) = %v, want %v", id, got, want)
+func TestItemIDs(t *testing.T) {
+	data := json.RawMessage(`{"receipts":[{"id":"q2"},{"id":"q1"}],"gap_dispositions":[{"gap":{"ref":{"run_id":"r"},"id":"g-other"}}],"candidate":{"premises":["P1 (runtime): text"]}}`)
+	if got := itemIDs(data); !slices.Equal(got, []string{"q1", "q2"}) {
+		t.Errorf("itemIDs = %v, want [q1 q2]", got)
+	}
+	hint := itemIDHint(data)
+	for _, want := range []string{"item ids in it: q1, q2", "a premise or a statement, is targeted with a null id"} {
+		if !strings.Contains(hint, want) {
+			t.Errorf("hint %q lacks %q", hint, want)
 		}
+	}
+	if got := itemIDHint(json.RawMessage(`{"candidate":{"premises":["P1"]}}`)); !strings.Contains(got, "item ids in it: none;") {
+		t.Errorf("hint without ids = %q", got)
+	}
+	var many []string
+	for i := 0; i < maxListedIDs+3; i++ {
+		many = append(many, fmt.Sprintf(`{"id":"i%02d"}`, i))
+	}
+	if got := itemIDHint(json.RawMessage(`{"items":[` + strings.Join(many, ",") + `]}`)); !strings.Contains(got, "i19 and 3 more;") || strings.Contains(got, "i20") {
+		t.Errorf("long hint = %q", got)
 	}
 }
 
