@@ -289,7 +289,7 @@
           "then": {
             "properties": {
               "original": {
-                "description": "Zone-less local date-time of an event whose absolute time is paired in paired_epoch_millis, as YYYY-MM-DDTHH:MM:SS with an optional .fraction and a T between date and time"
+                "description": "Zone-less local date-time of an event whose absolute time is paired in paired_epoch_millis, as YYYY-MM-DDTHH:MM:SS with an optional .fraction and a T between date and time; a source written with another separator is normalized to this shape here"
               },
               "paired_epoch_millis": {
                 "type": "integer",

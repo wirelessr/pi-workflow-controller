@@ -234,6 +234,7 @@ func TestCheckAnchor(t *testing.T) {
 		{"pair on a non-local anchor", TimeAnchor{Original: "1735770600000", Format: "epoch-millis", SourceTZ: "UTC", UTC: "2025-01-01T22:30:00Z", Evidence: ev, PairedEpochMillis: &millis}, "must be null"},
 		{"unparseable original", TimeAnchor{Original: "yesterday", Format: "rfc3339", SourceTZ: "UTC", UTC: "2025-01-01T22:30:00Z", Evidence: ev}, "does not parse"},
 		{"local paired with a space separator", TimeAnchor{Original: "2025-01-02 00:30:00.864", Format: "local-paired", SourceTZ: "+02:00", UTC: "2025-01-01T22:30:00Z", OffsetSeconds: 7200, Evidence: ev, PairedEpochMillis: &millis, PairedEvidence: &paired}, "want YYYY-MM-DDTHH:MM:SS with an optional .fraction, a T between date and time, and no zone"},
+		{"unparseable rfc3339 original", TimeAnchor{Original: "2025-01-02 00:30:00+02:00", Format: "rfc3339", SourceTZ: "UTC", UTC: "2025-01-01T22:30:00Z", Evidence: ev}, "a Z or ±hh:mm zone"},
 		{"unknown format", TimeAnchor{Original: "x", Format: "iso-week", SourceTZ: "UTC", UTC: "2025-01-01T22:30:00Z", Evidence: ev}, "unsupported"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

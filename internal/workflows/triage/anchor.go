@@ -111,11 +111,9 @@ func checkAnchor(field string, a TimeAnchor, evidence func(string, Evidence) err
 func anchorShape(format string) string {
 	switch format {
 	case "local-paired":
-		return "; want YYYY-MM-DDTHH:MM:SS with an optional .fraction, a T between date and time, and no zone (normalize the source's separator and fraction mark, keep its raw form in event or evidence)"
+		return "; want YYYY-MM-DDTHH:MM:SS with an optional .fraction, a T between date and time, and no zone (a source written with another separator is normalized to this shape here; keep its raw form in event or evidence)"
 	case "rfc3339":
-		return "; want YYYY-MM-DDTHH:MM:SS with an optional .fraction and a Z or +hh:mm zone"
-	case "epoch-seconds", "epoch-millis":
-		return "; want decimal digits only"
+		return "; want YYYY-MM-DDTHH:MM:SS with an optional .fraction and a Z or ±hh:mm zone"
 	}
 	return ""
 }
