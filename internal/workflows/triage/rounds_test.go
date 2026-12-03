@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -509,7 +510,7 @@ func TestRounds(t *testing.T) {
 				switch {
 				case call.Request.Feedback == nil:
 					v.Items[0].Target.ID = ptr("query-1")
-				case !strings.Contains(call.Request.Feedback.Message, `has no item with id "query-1"; it is a files[] id there, not an item id`) || !strings.Contains(call.Request.Feedback.Message, "item ids in its data: ") || !strings.Contains(call.Request.Feedback.Message, ", q1;"):
+				case !strings.Contains(call.Request.Feedback.Message, `has no item with id "query-1"; it is a files[] id there, not an item id`) || !itemIDsListQ1.MatchString(call.Request.Feedback.Message):
 					t.Errorf("repair feedback = %q", call.Request.Feedback.Message)
 				default:
 					v.Items[0].Target.ID = ptr("q1")
@@ -1333,6 +1334,8 @@ func firstEntryID(t *testing.T, ref contract.Ref) string {
 	t.Fatal("the observation records no entry")
 	return ""
 }
+
+var itemIDsListQ1 = regexp.MustCompile(`item ids in its data: [^;]*\bq1\b`)
 
 func TestItemIDs(t *testing.T) {
 	data := json.RawMessage(`{"receipts":[{"id":"q2"},{"id":"q1"}],"gap_dispositions":[{"gap":{"ref":{"run_id":"r"},"id":"g-other"}}],"nested":{"ref":{"run_id":"r"},"id":"pointer","child":{"id":"q3"}},"numeric":{"id":7},"candidate":{"premises":["P1 (runtime): text"]}}`)

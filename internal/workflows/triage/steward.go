@@ -139,7 +139,7 @@ func itemIDs(data json.RawMessage) []string {
 const maxListedIDs = 20
 
 // itemIDHint says what a steward may target in a contract: the ids it has,
-// and that content without an id is targeted through the whole contract.
+// and that content without an id is targeted through the whole result.
 func itemIDHint(data json.RawMessage) string {
 	ids := itemIDs(data)
 	list := "none"
