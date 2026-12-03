@@ -98,10 +98,24 @@ func checkAnchor(field string, a TimeAnchor, evidence func(string, Evidence) err
 		return fmt.Errorf("%s: paired_epoch_millis and paired_evidence must be null unless format is local-paired", field)
 	}
 	if err != nil {
-		return fmt.Errorf("%s.original: %q does not parse as format %s", field, a.Original, a.Format)
+		return fmt.Errorf("%s.original: %q does not parse as format %s%s", field, a.Original, a.Format, anchorShape(a.Format))
 	}
 	if !actual.Equal(want) {
 		return fmt.Errorf("%s.utc: original %q (format %s, offset_seconds %d) converts to %s but utc is %q", field, a.Original, a.Format, a.OffsetSeconds, actual.UTC().Format(time.RFC3339Nano), a.UTC)
 	}
 	return nil
+}
+
+// anchorShape names the syntax a format parses, so a repair does not have to
+// guess it from the format name.
+func anchorShape(format string) string {
+	switch format {
+	case "local-paired":
+		return "; want YYYY-MM-DDTHH:MM:SS with an optional .fraction, a T between date and time, and no zone (normalize the source's separator and fraction mark, keep its raw form in event or evidence)"
+	case "rfc3339":
+		return "; want YYYY-MM-DDTHH:MM:SS with an optional .fraction and a Z or +hh:mm zone"
+	case "epoch-seconds", "epoch-millis":
+		return "; want decimal digits only"
+	}
+	return ""
 }

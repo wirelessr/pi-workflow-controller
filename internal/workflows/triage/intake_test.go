@@ -233,6 +233,7 @@ func TestCheckAnchor(t *testing.T) {
 		{"local paired with a whole-second gap past the offset range", TimeAnchor{Original: "2025-01-02T00:30:00", Format: "local-paired", SourceTZ: "+02:00", UTC: "2025-01-01T22:30:00Z", OffsetSeconds: 7200, Evidence: ev, PairedEpochMillis: &daysLater, PairedEvidence: &paired}, "which no offset_seconds within ±86400 seconds can close"},
 		{"pair on a non-local anchor", TimeAnchor{Original: "1735770600000", Format: "epoch-millis", SourceTZ: "UTC", UTC: "2025-01-01T22:30:00Z", Evidence: ev, PairedEpochMillis: &millis}, "must be null"},
 		{"unparseable original", TimeAnchor{Original: "yesterday", Format: "rfc3339", SourceTZ: "UTC", UTC: "2025-01-01T22:30:00Z", Evidence: ev}, "does not parse"},
+		{"local paired with a space separator", TimeAnchor{Original: "2025-01-02 00:30:00.864", Format: "local-paired", SourceTZ: "+02:00", UTC: "2025-01-01T22:30:00Z", OffsetSeconds: 7200, Evidence: ev, PairedEpochMillis: &millis, PairedEvidence: &paired}, "want YYYY-MM-DDTHH:MM:SS with an optional .fraction, a T between date and time, and no zone"},
 		{"unknown format", TimeAnchor{Original: "x", Format: "iso-week", SourceTZ: "UTC", UTC: "2025-01-01T22:30:00Z", Evidence: ev}, "unsupported"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
