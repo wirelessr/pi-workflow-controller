@@ -81,7 +81,7 @@ func checkSteward(ctx context.Context, r *engine.Run, ref contract.Ref, trigger 
 		if !slices.Contains(itemIDs(p.Data), *item.Target.ID) {
 			hint := ""
 			if slices.ContainsFunc(p.Files, func(f contract.FileEntry) bool { return f.ID == *item.Target.ID }) {
-				hint = "; it is a files[] id there, not an item id: use the id of an item in its data, or a null id to target the whole contract"
+				hint = "; it is a files[] id there, not an item id"
 			}
 			return fmt.Errorf("%s.id: %s has no item with id %q%s%s", field, describeRef(item.Target.Ref), *item.Target.ID, hint, itemIDHint(p.Data))
 		}
@@ -150,7 +150,7 @@ func itemIDHint(data json.RawMessage) string {
 		}
 		list = strings.Join(ids, ", ") + more
 	}
-	return fmt.Sprintf("; item ids in it: %s; text without an id, such as a premise or a statement, is targeted with a null id and named in the question", list)
+	return fmt.Sprintf("; item ids in its data: %s; text without an id, such as a premise or a statement, is targeted with a null id (the whole result) and named in the question", list)
 }
 
 // steward is one steward call at a trigger.

@@ -509,7 +509,7 @@ func TestRounds(t *testing.T) {
 				switch {
 				case call.Request.Feedback == nil:
 					v.Items[0].Target.ID = ptr("query-1")
-				case !strings.Contains(call.Request.Feedback.Message, `has no item with id "query-1"; it is a files[] id there, not an item id`) || !strings.Contains(call.Request.Feedback.Message, "item ids in it: "):
+				case !strings.Contains(call.Request.Feedback.Message, `has no item with id "query-1"; it is a files[] id there, not an item id`) || !strings.Contains(call.Request.Feedback.Message, "item ids in its data: ") || !strings.Contains(call.Request.Feedback.Message, ", q1;"):
 					t.Errorf("repair feedback = %q", call.Request.Feedback.Message)
 				default:
 					v.Items[0].Target.ID = ptr("q1")
@@ -1335,17 +1335,17 @@ func firstEntryID(t *testing.T, ref contract.Ref) string {
 }
 
 func TestItemIDs(t *testing.T) {
-	data := json.RawMessage(`{"receipts":[{"id":"q2"},{"id":"q1"}],"gap_dispositions":[{"gap":{"ref":{"run_id":"r"},"id":"g-other"}}],"candidate":{"premises":["P1 (runtime): text"]}}`)
-	if got := itemIDs(data); !slices.Equal(got, []string{"q1", "q2"}) {
-		t.Errorf("itemIDs = %v, want [q1 q2]", got)
+	data := json.RawMessage(`{"receipts":[{"id":"q2"},{"id":"q1"}],"gap_dispositions":[{"gap":{"ref":{"run_id":"r"},"id":"g-other"}}],"nested":{"ref":{"run_id":"r"},"id":"pointer","child":{"id":"q3"}},"numeric":{"id":7},"candidate":{"premises":["P1 (runtime): text"]}}`)
+	if got := itemIDs(data); !slices.Equal(got, []string{"q1", "q2", "q3"}) {
+		t.Errorf("itemIDs = %v, want [q1 q2 q3]", got)
 	}
 	hint := itemIDHint(data)
-	for _, want := range []string{"item ids in it: q1, q2", "a premise or a statement, is targeted with a null id"} {
+	for _, want := range []string{"item ids in its data: q1, q2, q3", "a premise or a statement, is targeted with a null id"} {
 		if !strings.Contains(hint, want) {
 			t.Errorf("hint %q lacks %q", hint, want)
 		}
 	}
-	if got := itemIDHint(json.RawMessage(`{"candidate":{"premises":["P1"]}}`)); !strings.Contains(got, "item ids in it: none;") {
+	if got := itemIDHint(json.RawMessage(`{"candidate":{"premises":["P1"]}}`)); !strings.Contains(got, "item ids in its data: none;") {
 		t.Errorf("hint without ids = %q", got)
 	}
 	var many []string
