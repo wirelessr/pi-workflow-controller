@@ -1,6 +1,6 @@
 # Jira triage
 
-`jira-triage` 已註冊（`internal/workflows/triage`）。原本以 Planner 自主派工的版本未通過 alpha，已刪除（可從版本歷史取得）；本文件描述的是取代它的固定階段版本。現況是 alpha：除了匿名結構驗收（真 engine／runtime／RPC protocol，fake Pi 代寫 candidate），已以八張真實票（含以 production 環境為 home 的票；含壓縮檔、純文字／JSON 附件與截圖；有候選 stack，也有候選驗證失敗後與沒有候選時的全 stack 搜尋）用真 Pi、模型與私有 skill 跑過多次，vision Step 已在 live 讀過截圖；同一 Step 的第二次修復已在 live 出現並修好。依憲法第九條整批重寫後的 Controller prompts、schema descriptions 與私有 skills 已在之後的 live runs 跑過，含沒有既有知識庫頁面的票；verifier 的「不宣告檔案」改由 `StepSpec.NoFiles` 的派送說明承擔（requirement 句已移除），兩次 live 中三位 verifier 都沒有宣告檔案。尚未 live 驗證：IdentityMismatch 的 repair、逾時重跑、session／時間額度不足的提前結束、T3、T4。
+`jira-triage` 已註冊（`internal/workflows/triage`）。原本以 Planner 自主派工的版本未通過 alpha，已刪除（可從版本歷史取得）；本文件描述的是取代它的固定階段版本。現況是 alpha：除了匿名結構驗收（真 engine／runtime／RPC protocol，fake Pi 代寫 candidate），已以九張真實票（含以 production 環境為 home 的票；含壓縮檔、純文字／JSON 附件與截圖；有候選 stack，也有候選驗證失敗後與沒有候選時的全 stack 搜尋）用真 Pi、模型與私有 skill 跑過多次，vision Step 已在 live 讀過截圖；同一 Step 的第二次修復已在 live 出現並修好。依憲法第九條整批重寫後的 Controller prompts、schema descriptions 與私有 skills 已在之後的 live runs 跑過，含沒有既有知識庫頁面的票；verifier 的「不宣告檔案」改由 `StepSpec.NoFiles` 的派送說明承擔（requirement 句已移除），兩次 live 中三位 verifier 都沒有宣告檔案。尚未 live 驗證：IdentityMismatch 的 repair、逾時重跑、session／時間額度不足的提前結束、T3、T4。
 
 執行：`PWC_TRIAGE_SKILLS_DIR=<私有 skill 目錄> pi-workflow-controller run jira-triage "<TICKET-KEY> 其他提示"`。Prompt 必須以票號開頭；其後的文字只是候選來源，不是授權。模型與限額在 `triage.DefaultConfig()` 與 `triage.RunPolicy()`，數值是保守起點，待 live 調整。
 
