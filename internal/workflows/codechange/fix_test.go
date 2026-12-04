@@ -243,7 +243,8 @@ func TestFixSucceeds(t *testing.T) {
 			const get = "api --method GET --hostname github.com -H Accept: application/vnd.github+json "
 			pull := get + "repos/owner/repo/pulls/1"
 			poll := []string{pull, get + "repos/owner/repo/commits/" + pushed + "/check-runs?per_page=100 --paginate --slurp", get + "repos/owner/repo/commits/" + pushed + "/status?per_page=100 --paginate --slurp"}
-			state := append(append(slices.Clone(poll), poll...), "api graphql --hostname github.com -f query=<review threads> -f name=repo -f owner=owner -F number=1 --paginate --slurp")
+			state := append(append(slices.Clone(poll), poll...), "api graphql --hostname github.com -f query=<review threads> -f name=repo -f owner=owner -F number=1 --paginate --slurp",
+				get+"repos/owner/repo/pulls/1/comments?per_page=100 --paginate --slurp", get+"repos/owner/repo/issues/1/comments?per_page=100 --paginate --slurp", get+"repos/owner/repo/pulls/1/reviews?per_page=100 --paginate --slurp")
 			want := slices.Concat([]string{pull}, state, []string{pull, pull}, state)
 			gh := f.ghCalls()
 			if last := slices.Index(gh, get+"repos/owner/repo/pulls/1/reviews?per_page=100 --paginate --slurp"); last < 0 || !slices.Equal(gh[last+1:], want) {

@@ -17,7 +17,7 @@
   "properties": {
     "snapshot": {
       "$ref": "#/$defs/ref",
-      "description": "The pull request state snapshot Ref this request gave, copied byte-exact from request.inputs"
+      "description": "This round's pull request state snapshot Ref, copied byte-exact from request.inputs"
     },
     "converged": {
       "description": "Whether this round claims the pull request has converged. The claim does not cover the items reported as skipped or not_checked",
@@ -53,7 +53,7 @@
       "maxContains": 1
     },
     "correction": {
-      "description": "Where this round left the worktree HEAD. committed: at a new commit after the previous report's head, pushed to the pull request record's branch. no_change: still at that head, with nothing pushed",
+      "description": "Where this round left the worktree HEAD. committed: at a new commit after the head of the last of the fix and earlier converge contracts in request.inputs, pushed to the pull request record's branch. no_change: still at that head, with nothing pushed",
       "enum": [
         "committed",
         "no_change"

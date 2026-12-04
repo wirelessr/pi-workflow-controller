@@ -132,7 +132,11 @@ func reportKey(accepted int) string {
 // snapshot; ends the rounds with errPullRequestNotOpen when the snapshot
 // shows the pull request closed or merged; expands the private skill afresh
 // from memory for the round; runs the converge Step with runPush in a fresh
-// session with CWD piCWD, its last verified head the previous report's, its
+// session with CWD piCWD, its inputs the input, implement, pull-request,
+// the round's snapshot, the deep review report, the fix contract, every
+// earlier round's contract in round order and, from the second round on,
+// the previous round's snapshot; its last verified head the
+// previous report's, its
 // thread, rerun and top-level comment reply receipts checked with
 // verifyWrites after the push receipt; and reads the pull request once
 // more, which ends the rounds with errPullRequestNotOpen too when it shows
@@ -209,9 +213,20 @@ func (p prepared) converge(ctx context.Context, r *engine.Run, piCWD string, pri
 		if err != nil {
 			return stop("round_failed", err)
 		}
+		// Every report since the deep review, in order, and the previous
+		// round's snapshot: what a round decided stands only if the later
+		// rounds can read it, and what is new to a round is what its snapshot
+		// does not share with the previous one.
+		inputs := []contract.Ref{p.input, outputs["implement"], outputs["pull-request"], snap, outputs[deepReviewName+"-report"]}
+		for k := 0; k <= d.accepted; k++ {
+			inputs = append(inputs, outputs[reportKey(k)])
+		}
+		if n > 1 {
+			inputs = append(inputs, outputs[roundName(n-1)+"-snapshot"])
+		}
 		v, result, err := runPush(ctx, r, p, pr, last, pushStep{scope: s, key: "converge", output: name + "-converge", prefix: name + "-", step: "converge", at: name,
 			role: engine.RoleSpec{Name: convergeRole, Model: convergeModel, CWD: piCWD}, who: "converger", decision: "converge-verified", prompt: string(prompt),
-			inputs: []contract.Ref{p.input, outputs["implement"], outputs["pull-request"], snap, outputs[reportKey(d.accepted)]}, schema: ConvergeSchema, timeout: convergeTimeout},
+			inputs: inputs, schema: ConvergeSchema, timeout: convergeTimeout},
 			outputs, stopped(), func(v convergeReport) error { return checkRound(v, snap) },
 			func(ctx context.Context, v convergeReport) error { return p.verifyWrites(ctx, r.Dir(), pr, v) })
 		if err != nil {
@@ -235,7 +250,7 @@ func (p prepared) converge(ctx context.Context, r *engine.Run, piCWD string, pri
 		}
 		if quiet && stalls(previous, state, after) {
 			return stop("stalled", p.unconverged(ctx, r, outputs, reportKey(n), []contract.Ref{outputs[roundName(n-1)+"-snapshot"], snap}, "stalled",
-				fmt.Sprintf("Rounds %d and %d made no push, thread reply or resolution, top-level comment reply or rerun and did not claim convergence, and their snapshots show the same pull request state: head %s updated at %s, the same check runs, commit statuses and unresolved threads", n-1, n, state.PullRequest.HeadSHA, state.PullRequest.UpdatedAt),
+				fmt.Sprintf("Rounds %d and %d made no push, thread reply or resolution, top-level comment reply or rerun and did not claim convergence, and their snapshots show the same pull request state: head %s updated at %s, the same check runs, commit statuses, unresolved threads and comment index", n-1, n, state.PullRequest.HeadSHA, state.PullRequest.UpdatedAt),
 				fmt.Errorf("%w: rounds %d and %d reported no write and their snapshots show the same pull request state", errNotConverged, n-1, n)))
 		}
 		previous = nil
@@ -257,8 +272,8 @@ func stalls(previous *prStateRecord, state prStateRecord, after pullRequest) boo
 }
 
 // sameState reports whether a and b show the same pull request state: the
-// wait and the read time aside, check runs, commit statuses and unresolved
-// threads in any order.
+// wait and the read time aside, check runs, commit statuses, unresolved
+// threads and each list of the comment index in any order.
 func sameState(a, b prStateRecord) bool {
 	canonical := func(s prStateRecord) prStateRecord {
 		s.Wait, s.ObservedAt = waitObserved{}, ""
@@ -266,6 +281,9 @@ func sameState(a, b prStateRecord) bool {
 		s.CheckRuns = slices.SortedFunc(slices.Values(s.CheckRuns), func(x, y checkRunObserved) int { return cmp.Compare(x.ID, y.ID) })
 		s.Statuses = slices.SortedFunc(slices.Values(s.Statuses), func(x, y statusObserved) int { return strings.Compare(x.Context, y.Context) })
 		s.UnresolvedThreads = slices.SortedFunc(slices.Values(s.UnresolvedThreads), func(x, y threadObserved) int { return strings.Compare(x.ID, y.ID) })
+		s.Comments.ReviewComments = slices.SortedFunc(slices.Values(s.Comments.ReviewComments), func(x, y reviewCommentObserved) int { return cmp.Compare(x.ID, y.ID) })
+		s.Comments.IssueComments = slices.SortedFunc(slices.Values(s.Comments.IssueComments), func(x, y issueCommentObserved) int { return cmp.Compare(x.ID, y.ID) })
+		s.Comments.Reviews = slices.SortedFunc(slices.Values(s.Comments.Reviews), func(x, y reviewObserved) int { return cmp.Compare(x.ID, y.ID) })
 		return s
 	}
 	return reflect.DeepEqual(canonical(a), canonical(b))

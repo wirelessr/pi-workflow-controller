@@ -54,7 +54,8 @@ const reviewThreadsQuery = `query($owner: String!, $name: String!, $number: Int!
 }`
 
 // prStateRecord is the pull request state as read-only reads showed it:
-// identities, states, locations and links, copied as GitHub gave them.
+// identities, states, times, locations and links, copied as GitHub gave
+// them.
 // A field the record cannot hold as null that GitHub's answer lacks is a
 // read failure.
 type prStateRecord struct {
@@ -64,6 +65,7 @@ type prStateRecord struct {
 	CheckRuns         []checkRunObserved `json:"check_runs"`
 	Statuses          []statusObserved   `json:"statuses"`
 	UnresolvedThreads []threadObserved   `json:"unresolved_threads"`
+	Comments          commentsObserved   `json:"comments"`
 }
 
 type waitObserved struct {
@@ -122,6 +124,38 @@ type threadObserved struct {
 	Line     *int    `json:"line"`
 	Outdated bool    `json:"outdated"`
 	URL      *string `json:"url"`
+}
+
+// commentsObserved indexes the pull request's comments and reviews by REST
+// ID, author and times; the bodies stay on GitHub.
+type commentsObserved struct {
+	ReviewComments []reviewCommentObserved `json:"review_comments"`
+	IssueComments  []issueCommentObserved  `json:"issue_comments"`
+	Reviews        []reviewObserved        `json:"reviews"`
+}
+
+// reviewCommentObserved, issueCommentObserved and reviewObserved hold a
+// null author where GitHub gives no user or a user without a login.
+type reviewCommentObserved struct {
+	ID          int64   `json:"id"`
+	InReplyToID *int64  `json:"in_reply_to_id"`
+	Author      *string `json:"author"`
+	CreatedAt   string  `json:"created_at"`
+	UpdatedAt   string  `json:"updated_at"`
+}
+
+type issueCommentObserved struct {
+	ID        int64   `json:"id"`
+	Author    *string `json:"author"`
+	CreatedAt string  `json:"created_at"`
+	UpdatedAt string  `json:"updated_at"`
+}
+
+type reviewObserved struct {
+	ID          int64   `json:"id"`
+	Author      *string `json:"author"`
+	State       string  `json:"state"`
+	SubmittedAt *string `json:"submitted_at"`
 }
 
 // terminal is the wait's only test of the state: every check run completed
@@ -257,8 +291,8 @@ func (p prepared) pollState(ctx context.Context, dir string, number int) (string
 }
 
 // readState reads the snapshot once, within sp.reads: the pull request, then
-// the check runs and commit statuses of the head it shows and its unresolved
-// review threads.
+// the check runs and commit statuses of the head it shows, its unresolved
+// review threads and its comment index.
 func (p prepared) readState(ctx context.Context, dir string, number int, sp statePolicy) (prStateRecord, error) {
 	reads, cancel := context.WithTimeoutCause(ctx, sp.reads, errReadsCap)
 	defer cancel()
@@ -275,6 +309,16 @@ func (p prepared) readState(ctx context.Context, dir string, number int, sp stat
 	}
 	if err == nil {
 		record.UnresolvedThreads, err = unresolvedThreads(reads, dir, p.repository, number)
+	}
+	pull := fmt.Sprintf("repos/%s/pulls/%d", p.repository, number)
+	if err == nil {
+		record.Comments.ReviewComments, err = readList(reads, dir, pull+"/comments?per_page=100", "review comments", decodeReviewComments)
+	}
+	if err == nil {
+		record.Comments.IssueComments, err = readList(reads, dir, fmt.Sprintf("repos/%s/issues/%d/comments?per_page=100", p.repository, number), "issue comments", decodeIssueComments)
+	}
+	if err == nil {
+		record.Comments.Reviews, err = readList(reads, dir, pull+"/reviews?per_page=100", "reviews", decodeReviews)
 	}
 	if err != nil {
 		if cause := context.Cause(ctx); cause != nil {
@@ -420,6 +464,142 @@ func restPages[T any](raw []byte, field string, key func(T) (string, error)) ([]
 	}
 	if len(out) != total {
 		return nil, fmt.Errorf("%d %s across %d pages; total_count is %d", len(out), field, len(pages), total)
+	}
+	return out, nil
+}
+
+// readList reads the list endpoint names, every page, and decodes it.
+func readList[T any](ctx context.Context, dir, endpoint, what string, decode func([]byte) ([]T, error)) ([]T, error) {
+	raw, err := runtime.GitHubGET(ctx, dir, endpoint, true)
+	if err == nil {
+		var out []T
+		if out, err = decode(raw); err == nil {
+			return out, nil
+		}
+	}
+	return nil, fmt.Errorf("%s GET: %w", what, err)
+}
+
+// listPages decodes a slurped paginated read whose pages are lists, which
+// report no total count. The keys key returns must not repeat; key rejects
+// an item that lacks a field.
+func listPages[T any](raw []byte, what string, key func(T) (string, error)) ([]T, error) {
+	var pages []json.RawMessage
+	if json.Unmarshal(raw, &pages) != nil || len(pages) == 0 {
+		return nil, errors.New("not a list of pages")
+	}
+	out := []T{}
+	seen := map[string]bool{}
+	for i, page := range pages {
+		var items []T
+		if json.Unmarshal(page, &items) != nil || items == nil {
+			return nil, fmt.Errorf("page %d: not a list of %s", i+1, what)
+		}
+		for _, item := range items {
+			k, err := key(item)
+			if err != nil {
+				return nil, fmt.Errorf("page %d: %w", i+1, err)
+			}
+			if seen[k] {
+				return nil, fmt.Errorf("page %d: %s id %s repeats an earlier one", i+1, what, k)
+			}
+			seen[k] = true
+		}
+		out = append(out, items...)
+	}
+	return out, nil
+}
+
+// githubUser is the user of a comment or review.
+type githubUser struct {
+	Login *string `json:"login"`
+}
+
+// login is the author the record holds for u: its login, nil for no user
+// or no login.
+func (u *githubUser) login() *string {
+	if u == nil {
+		return nil
+	}
+	return u.Login
+}
+
+// present reports whether every one of fields is there and not empty.
+func present(fields ...*string) bool {
+	for _, f := range fields {
+		if f == nil || *f == "" {
+			return false
+		}
+	}
+	return true
+}
+
+func decodeReviewComments(raw []byte) ([]reviewCommentObserved, error) {
+	type githubReviewComment struct {
+		ID          *int64      `json:"id"`
+		InReplyToID *int64      `json:"in_reply_to_id"`
+		User        *githubUser `json:"user"`
+		CreatedAt   *string     `json:"created_at"`
+		UpdatedAt   *string     `json:"updated_at"`
+	}
+	comments, err := listPages(raw, "review comments", func(c githubReviewComment) (string, error) {
+		if c.ID == nil || !present(c.CreatedAt, c.UpdatedAt) {
+			return "", errors.New("a review comment without id, created_at or updated_at")
+		}
+		return strconv.FormatInt(*c.ID, 10), nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := []reviewCommentObserved{}
+	for _, c := range comments {
+		out = append(out, reviewCommentObserved{ID: *c.ID, InReplyToID: c.InReplyToID, Author: c.User.login(), CreatedAt: *c.CreatedAt, UpdatedAt: *c.UpdatedAt})
+	}
+	return out, nil
+}
+
+func decodeIssueComments(raw []byte) ([]issueCommentObserved, error) {
+	type githubIssueComment struct {
+		ID        *int64      `json:"id"`
+		User      *githubUser `json:"user"`
+		CreatedAt *string     `json:"created_at"`
+		UpdatedAt *string     `json:"updated_at"`
+	}
+	comments, err := listPages(raw, "issue comments", func(c githubIssueComment) (string, error) {
+		if c.ID == nil || !present(c.CreatedAt, c.UpdatedAt) {
+			return "", errors.New("an issue comment without id, created_at or updated_at")
+		}
+		return strconv.FormatInt(*c.ID, 10), nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := []issueCommentObserved{}
+	for _, c := range comments {
+		out = append(out, issueCommentObserved{ID: *c.ID, Author: c.User.login(), CreatedAt: *c.CreatedAt, UpdatedAt: *c.UpdatedAt})
+	}
+	return out, nil
+}
+
+func decodeReviews(raw []byte) ([]reviewObserved, error) {
+	type githubReview struct {
+		ID          *int64      `json:"id"`
+		User        *githubUser `json:"user"`
+		State       *string     `json:"state"`
+		SubmittedAt *string     `json:"submitted_at"`
+	}
+	reviews, err := listPages(raw, "reviews", func(r githubReview) (string, error) {
+		if r.ID == nil || !present(r.State) {
+			return "", errors.New("a review without id or state")
+		}
+		return strconv.FormatInt(*r.ID, 10), nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := []reviewObserved{}
+	for _, r := range reviews {
+		out = append(out, reviewObserved{ID: *r.ID, Author: r.User.login(), State: *r.State, SubmittedAt: r.SubmittedAt})
 	}
 	return out, nil
 }

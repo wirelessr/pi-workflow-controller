@@ -27,14 +27,16 @@ import (
 // TestGHHelper is the GitHub API boundary: the gh PATH wrapper runs it in a
 // real subprocess that accepts only a REST GET of the target repository, its
 // pull requests, a compare, its branch refs, a branch's pull request list or,
-// paginated, a pull request's comments, which are always none, a commit's
+// paginated, pull request 1's review comments, issue comments or reviews,
+// the kinds review-comments, issue-comments and reviews, which are none, a commit's
 // check runs or combined status, a GitHub Actions run, an issue comment, and the review
 // threads GraphQL query of pull request 1 and the review thread query of a
 // node. Pull requests
 // are the records the fake Agent wrote under prs/, with the base and head SHAs
 // read from the local origin at query time like GitHub; compare and refs come
 // from the real git on that origin. Per kind of read, gh-fail-<kind>
-// fails it, gh-body-<kind> replaces its body and pr-patch.json is merged into
+// fails it, gh-block-<kind> blocks it like gh-block, gh-body-<kind>
+// replaces its body and pr-patch.json is merged into
 // a pull request, only once there were as many check runs reads as
 // pr-patch-after-checks says when it exists; gh-move-head commits in that
 // worktree during a pull request read. With gh-require-closed, a branch ref or pull request list
@@ -130,9 +132,12 @@ func TestGHHelper(t *testing.T) {
 	}
 	endpoint := args[7]
 	kind, arg := ghKind(endpoint)
-	paginated := kind == "comments" || kind == "checks" || kind == "statuses"
+	paginated := slices.Contains([]string{"review-comments", "issue-comments", "reviews", "checks", "statuses"}, kind)
 	if kind == "" || paginated != reflect.DeepEqual(args[8:], []string{"--paginate", "--slurp"}) || (!paginated && len(args) != 8) {
 		os.Exit(2)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "gh-block-"+kind)); err == nil {
+		block(dir)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "gh-fail-"+kind)); err == nil {
 		os.Exit(1)
@@ -149,7 +154,7 @@ func TestGHHelper(t *testing.T) {
 	origin := filepath.Join(dir, "origin.git")
 	var out any
 	switch kind {
-	case "comments":
+	case "review-comments", "issue-comments", "reviews":
 		out = []any{[]any{}}
 	case "run", "issue-comment":
 		raw, err := os.ReadFile(filepath.Join(dir, kind+"-"+arg+".json"))
@@ -354,8 +359,12 @@ func ghKind(endpoint string) (string, string) {
 		return "", ""
 	case rest == "":
 		return "repo", ""
-	case slices.Contains([]string{"/issues/1/comments?per_page=100", "/pulls/1/comments?per_page=100", "/pulls/1/reviews?per_page=100"}, rest):
-		return "comments", ""
+	case rest == "/pulls/1/comments?per_page=100":
+		return "review-comments", ""
+	case rest == "/issues/1/comments?per_page=100":
+		return "issue-comments", ""
+	case rest == "/pulls/1/reviews?per_page=100":
+		return "reviews", ""
 	case strings.HasPrefix(rest, "/pulls/"):
 		return "pull", strings.TrimPrefix(rest, "/pulls/")
 	case strings.HasPrefix(rest, "/commits/") && strings.HasSuffix(rest, "/check-runs?per_page=100"):

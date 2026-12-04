@@ -90,6 +90,30 @@ func threadJSON(id string, resolved bool, line any, url ...string) map[string]an
 	return map[string]any{"id": id, "isResolved": resolved, "isOutdated": line == nil, "path": "tracked.txt", "line": line, "comments": map[string]any{"nodes": comments}}
 }
 
+// userJSON is a comment's or review's user; GitHub gives more fields, which
+// the record does not copy.
+func userJSON(login string) map[string]any {
+	return map[string]any{"login": login, "id": 7, "type": "User"}
+}
+
+func reviewCommentJSON(id int, replyTo any) map[string]any {
+	c := map[string]any{"id": id, "user": userJSON("reviewer"), "body": "not copied", "path": "tracked.txt", "pull_request_review_id": 9,
+		"created_at": fmt.Sprintf("2001-02-03T04:00:%02dZ", id), "updated_at": fmt.Sprintf("2001-02-03T04:30:%02dZ", id)}
+	if replyTo != nil {
+		c["in_reply_to_id"] = replyTo
+	}
+	return c
+}
+
+func conversationCommentJSON(id int) map[string]any {
+	return map[string]any{"id": id, "user": userJSON("bot[bot]"), "body": "not copied", "issue_url": "https://api.github.com/repos/owner/repo/issues/1",
+		"created_at": fmt.Sprintf("2001-02-03T04:00:%02dZ", id), "updated_at": fmt.Sprintf("2001-02-03T04:30:%02dZ", id)}
+}
+
+func reviewJSON(id int, state string, submitted any) map[string]any {
+	return map[string]any{"id": id, "user": userJSON("reviewer"), "body": "not copied", "state": state, "submitted_at": submitted, "commit_id": "ignored"}
+}
+
 // snapshot reads the final-snapshot record of report.
 func snapshot(t *testing.T, report engine.Report) prStateRecord {
 	t.Helper()
@@ -237,9 +261,10 @@ func TestStateConclusionDoesNotChangeBehavior(t *testing.T) {
 	})
 }
 
-// Every page of the check runs, the combined status and the review threads
-// is read and merged; only the threads GitHub shows as not resolved are
-// kept, and every recorded field is GitHub's value as given, nulls included.
+// Every page of the check runs, the combined status, the review threads and
+// the three lists of the comment index is read and merged; only the threads
+// GitHub shows as not resolved are kept, and every recorded field is
+// GitHub's value as given, nulls included.
 func TestStateSnapshotPagination(t *testing.T) {
 	f := newFixture(t)
 	def, head := f.stateSeam(t, testState)
@@ -252,10 +277,23 @@ func TestStateSnapshotPagination(t *testing.T) {
 	f.writeJSON(t, "gh-body-threads", pages(
 		threadsPage(3, threadJSON("PRRT_1", false, 4, "https://github.com/owner/repo/pull/1#discussion_r1", "https://github.com/owner/repo/pull/1#discussion_r2"), threadJSON("PRRT_2", true, 5, "https://github.com/owner/repo/pull/1#discussion_r3")),
 		threadsPage(3, threadJSON("PRRT_3", false, nil))))
+	// Pages of bare lists; a reply's in_reply_to_id, a user GitHub gives as
+	// null or without a login and a review not yet submitted are copied as
+	// given, a null author for no login.
+	noLogin := reviewCommentJSON(12, 11)
+	noLogin["user"] = map[string]any{"id": 7}
+	f.writeJSON(t, "gh-body-review-comments", pages([]any{reviewCommentJSON(11, nil)}, []any{noLogin}))
+	ghost := conversationCommentJSON(22)
+	ghost["user"] = nil
+	f.writeJSON(t, "gh-body-issue-comments", pages([]any{conversationCommentJSON(21)}, []any{ghost}))
+	pending := reviewJSON(32, "PENDING", nil)
+	delete(pending, "user")
+	f.writeJSON(t, "gh-body-reviews", pages([]any{reviewJSON(31, "COMMENTED", "2001-02-03T04:00:31Z")}, []any{}, []any{pending}))
 	_, report := f.execute(def, prompt)
 	s := requireSnapshotSucceeded(t, report)
 	str := func(v string) *string { return &v }
 	line := 4
+	replyTo := int64(11)
 	want := prStateRecord{
 		PullRequest: pullStateObserved{Number: 1, URL: pullURL(1), State: "open", HeadSHA: head, HeadRef: workBranch, BaseRef: "main", UpdatedAt: "2001-02-03T04:05:06Z"},
 		CheckRuns: []checkRunObserved{
@@ -267,6 +305,17 @@ func TestStateSnapshotPagination(t *testing.T) {
 		UnresolvedThreads: []threadObserved{
 			{ID: "PRRT_1", Path: "tracked.txt", Line: &line, URL: str("https://github.com/owner/repo/pull/1#discussion_r1")},
 			{ID: "PRRT_3", Path: "tracked.txt", Outdated: true},
+		},
+		Comments: commentsObserved{
+			ReviewComments: []reviewCommentObserved{
+				{ID: 11, Author: str("reviewer"), CreatedAt: "2001-02-03T04:00:11Z", UpdatedAt: "2001-02-03T04:30:11Z"},
+				{ID: 12, InReplyToID: &replyTo, CreatedAt: "2001-02-03T04:00:12Z", UpdatedAt: "2001-02-03T04:30:12Z"},
+			},
+			IssueComments: []issueCommentObserved{
+				{ID: 21, Author: str("bot[bot]"), CreatedAt: "2001-02-03T04:00:21Z", UpdatedAt: "2001-02-03T04:30:21Z"},
+				{ID: 22, CreatedAt: "2001-02-03T04:00:22Z", UpdatedAt: "2001-02-03T04:30:22Z"},
+			},
+			Reviews: []reviewObserved{{ID: 31, Author: str("reviewer"), State: "COMMENTED", SubmittedAt: str("2001-02-03T04:00:31Z")}, {ID: 32, State: "PENDING"}},
 		},
 	}
 	got := s
@@ -280,19 +329,22 @@ func TestStateSnapshotPagination(t *testing.T) {
 	if s.Wait.Outcome != "settled" || s.Wait.Polls != 1 || s.Wait.LastPolledHead != head || ended.Before(started) || observed.Before(ended) {
 		t.Fatalf("wait %+v observed %s", s.Wait, s.ObservedAt)
 	}
-	// One poll, then the snapshot's reads of that head and the threads.
+	// One poll, then the snapshot's reads of that head, the threads and the
+	// comment index.
 	const get = "api --method GET --hostname github.com -H Accept: application/vnd.github+json repos/owner/repo"
 	state := []string{get + "/pulls/1", get + "/commits/" + head + "/check-runs?per_page=100 --paginate --slurp", get + "/commits/" + head + "/status?per_page=100 --paginate --slurp"}
-	wantCalls := append(append(slices.Clone(state), state...), "api graphql --hostname github.com -f query=<review threads> -f name=repo -f owner=owner -F number=1 --paginate --slurp")
+	wantCalls := append(append(slices.Clone(state), state...), "api graphql --hostname github.com -f query=<review threads> -f name=repo -f owner=owner -F number=1 --paginate --slurp",
+		get+"/pulls/1/comments?per_page=100 --paginate --slurp", get+"/issues/1/comments?per_page=100 --paginate --slurp", get+"/pulls/1/reviews?per_page=100 --paginate --slurp")
 	if gh := f.ghCalls(); len(gh) < len(wantCalls) || !slices.Equal(gh[len(gh)-len(wantCalls):], wantCalls) {
 		t.Fatalf("gh calls %q, want them to end with %q", gh, wantCalls)
 	}
 }
 
 // An answer that is not complete and readable is a read failure: every page
-// must report the same total count, the lists must have that many items,
-// keys (check run id, status context, thread id) must not repeat, and a field
-// the record cannot hold as null must be there.
+// of a list with a total count must report the same one and the list must
+// have that many items, the pages of the comment index must be lists, keys
+// (check run id, status context, thread id, comment or review id) must not
+// repeat, and a field the record cannot hold as null must be there.
 func TestStateDecodeRejected(t *testing.T) {
 	raw := func(v any) []byte {
 		b, err := json.Marshal(v)
@@ -312,6 +364,14 @@ func TestStateDecodeRejected(t *testing.T) {
 	checks := func(b []byte) error { _, err := decodeCheckRuns(b); return err }
 	statuses := func(b []byte) error { _, err := decodeStatuses(b); return err }
 	threads := func(b []byte) error { _, err := decodeThreads(b); return err }
+	reviewComments := func(b []byte) error { _, err := decodeReviewComments(b); return err }
+	issueComments := func(b []byte) error { _, err := decodeIssueComments(b); return err }
+	reviews := func(b []byte) error { _, err := decodeReviews(b); return err }
+	const (
+		reviewCommentFields = "page 1: a review comment without id, created_at or updated_at"
+		issueCommentFields  = "page 1: an issue comment without id, created_at or updated_at"
+		reviewFields        = "page 1: a review without id or state"
+	)
 	for _, tc := range []struct {
 		name   string
 		decode func([]byte) error
@@ -342,6 +402,23 @@ func TestStateDecodeRejected(t *testing.T) {
 		{"thread-no-outdated", threads, raw(pages(threadsPage(1, without(threadJSON("PRRT_1", false, 1), "isOutdated")))), "page 1: a thread without id, isResolved, isOutdated or path"},
 		{"thread-no-path", threads, raw(pages(threadsPage(1, without(threadJSON("PRRT_1", false, 1), "path")))), "page 1: a thread without id, isResolved, isOutdated or path"},
 		{"thread-no-id", threads, raw(pages(threadsPage(1, without(threadJSON("PRRT_1", false, 1), "id")))), "page 1: a thread without id, isResolved, isOutdated or path"},
+		{"review-comments-not-slurped", reviewComments, raw(map[string]any{"id": 1}), "not a list of pages"},
+		{"review-comments-no-pages", reviewComments, raw(pages()), "not a list of pages"},
+		{"review-comments-page-not-a-list", reviewComments, raw(pages([]any{reviewCommentJSON(1, nil)}, map[string]any{"id": 2})), "page 2: not a list of review comments"},
+		{"review-comments-null-page", reviewComments, raw(pages(nil)), "page 1: not a list of review comments"},
+		{"review-comments-duplicate-id", reviewComments, raw(pages([]any{reviewCommentJSON(1, nil)}, []any{reviewCommentJSON(1, nil)})), "page 2: review comments id 1 repeats an earlier one"},
+		{"review-comment-no-id", reviewComments, raw(pages([]any{without(reviewCommentJSON(1, nil), "id")})), reviewCommentFields},
+		{"review-comment-no-created-at", reviewComments, raw(pages([]any{without(reviewCommentJSON(1, nil), "created_at")})), reviewCommentFields},
+		{"review-comment-no-updated-at", reviewComments, raw(pages([]any{without(reviewCommentJSON(1, nil), "updated_at")})), reviewCommentFields},
+		{"issue-comments-page-not-a-list", issueComments, raw(pages(map[string]any{"id": 1})), "page 1: not a list of issue comments"},
+		{"issue-comments-duplicate-id", issueComments, raw(pages([]any{conversationCommentJSON(1), conversationCommentJSON(1)})), "page 1: issue comments id 1 repeats an earlier one"},
+		{"issue-comment-no-id", issueComments, raw(pages([]any{without(conversationCommentJSON(1), "id")})), issueCommentFields},
+		{"issue-comment-no-created-at", issueComments, raw(pages([]any{without(conversationCommentJSON(1), "created_at")})), issueCommentFields},
+		{"issue-comment-no-updated-at", issueComments, raw(pages([]any{without(conversationCommentJSON(1), "updated_at")})), issueCommentFields},
+		{"reviews-page-not-a-list", reviews, raw(pages([]any{}, "page")), "page 2: not a list of reviews"},
+		{"reviews-duplicate-id", reviews, raw(pages([]any{reviewJSON(1, "APPROVED", nil)}, []any{reviewJSON(1, "COMMENTED", nil)})), "page 2: reviews id 1 repeats an earlier one"},
+		{"review-no-id", reviews, raw(pages([]any{without(reviewJSON(1, "APPROVED", nil), "id")})), reviewFields},
+		{"review-no-state", reviews, raw(pages([]any{without(reviewJSON(1, "APPROVED", nil), "state")})), reviewFields},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := tc.decode(tc.raw); err == nil || err.Error() != tc.want {
@@ -396,6 +473,9 @@ func TestStateReadRejected(t *testing.T) {
 		{"check-runs-read", func(t *testing.T, f *fixture) { f.writeJSON(t, "checks.json", []any{pages(checksPage(0)), nil}) }, "check runs GET: ", false},
 		{"statuses-read", func(t *testing.T, f *fixture) { f.writeJSON(t, "statuses.json", []any{pages(statusesPage(0)), nil}) }, "commit statuses GET: ", false},
 		{"threads-read", func(t *testing.T, f *fixture) { f.write(filepath.Join(f.dir, "gh-fail-threads"), "") }, "review threads query: ", false},
+		{"review-comments-read", func(t *testing.T, f *fixture) { f.write(filepath.Join(f.dir, "gh-fail-review-comments"), "") }, "review comments GET: ", false},
+		{"issue-comments-read", func(t *testing.T, f *fixture) { f.write(filepath.Join(f.dir, "gh-fail-issue-comments"), "") }, "issue comments GET: ", false},
+		{"reviews-read", func(t *testing.T, f *fixture) { f.write(filepath.Join(f.dir, "gh-fail-reviews"), "") }, "reviews GET: ", false},
 		{"pull-request-number", func(t *testing.T, f *fixture) { f.write(filepath.Join(f.dir, "pr-patch.json"), `{"number": 2}`) }, "pull request GET: number 2, want 1" + settled, false},
 		{"threads-errors", func(t *testing.T, f *fixture) {
 			f.writeJSON(t, "gh-body-threads", pages(map[string]any{"errors": []any{map[string]any{"message": "rate limited"}}, "data": nil}))
@@ -454,18 +534,23 @@ func TestStateWaitSummary(t *testing.T) {
 }
 
 // The snapshot's reads have their own bound: a read still running when it
-// passes, here the blocked threads query unless an earlier read was slower,
-// is stopped and fails the run with errStateRead, not the run's deadline.
+// passes, here the blocked threads query or review comments read unless an
+// earlier read was slower, is stopped and fails the run with errStateRead,
+// not the run's deadline.
 func TestStateReadsBound(t *testing.T) {
-	f := newFixture(t)
-	def, _ := f.stateSeam(t, statePolicy{wait: 30 * time.Second, settle: 0, poll: 10 * time.Millisecond, reads: 3 * time.Second})
-	f.write(filepath.Join(f.dir, "gh-block-threads"), "")
-	_, report := f.execute(def, prompt)
-	requireFailure(t, report, "the pull request state reads exceeded their bound")
-	if !errors.Is(report.Failure, errStateRead) || !errors.Is(report.Failure, errReadsCap) || report.Final == nil || report.Final.Output != "pull-request" {
-		t.Fatalf("failure %v final %+v", report.Failure, report.Final)
+	for _, blocked := range []string{"threads", "review-comments"} {
+		t.Run(blocked, func(t *testing.T) {
+			f := newFixture(t)
+			def, _ := f.stateSeam(t, statePolicy{wait: 30 * time.Second, settle: 0, poll: 10 * time.Millisecond, reads: 3 * time.Second})
+			f.write(filepath.Join(f.dir, "gh-block-"+blocked), "")
+			_, report := f.execute(def, prompt)
+			requireFailure(t, report, "the pull request state reads exceeded their bound")
+			if !errors.Is(report.Failure, errStateRead) || !errors.Is(report.Failure, errReadsCap) || report.Final == nil || report.Final.Output != "pull-request" {
+				t.Fatalf("failure %v final %+v", report.Failure, report.Final)
+			}
+			requireAttached(t, report, "input", "skills", "pull-request")
+		})
 	}
-	requireAttached(t, report, "input", "skills", "pull-request")
 }
 
 // waitFixture is the fake GitHub showing pull request 1 from a branch on the
@@ -553,8 +638,10 @@ func TestStateWaitSettle(t *testing.T) {
 		}
 		moved, _, _ := strings.Cut(string(raw), " ")
 		gh := f.ghCalls()
-		if s.Wait.LastPolledHead != head || s.PullRequest.HeadSHA != moved || moved == head || !strings.Contains(gh[len(gh)-3], "/commits/"+moved+"/check-runs") {
-			t.Fatalf("snapshot head %s, wait %+v, from %s to %s, reads %q", s.PullRequest.HeadSHA, s.Wait, head, moved, gh[len(gh)-3:])
+		// The snapshot's check runs read is followed by the status, threads
+		// and the three comment index reads.
+		if s.Wait.LastPolledHead != head || s.PullRequest.HeadSHA != moved || moved == head || !strings.Contains(gh[len(gh)-6], "/commits/"+moved+"/check-runs") {
+			t.Fatalf("snapshot head %s, wait %+v, from %s to %s, reads %q", s.PullRequest.HeadSHA, s.Wait, head, moved, gh[len(gh)-6:])
 		}
 	})
 }

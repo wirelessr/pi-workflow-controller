@@ -277,11 +277,16 @@ func TestConvergeTermination(t *testing.T) {
 				if !reflect.DeepEqual(c.task, task{Role: "converger", Requirements: baselineRequirements + "\n\n" + fmt.Sprintf(convergeRequirements, convergeTimeout), Worktree: a.worktree(), Skills: []string{roundSkill(a, k)}, Round: k}) {
 					t.Fatalf("round %d task %+v", k, c.task)
 				}
-				previousReport := "fix"
-				if k > 1 {
-					previousReport = roundName(k-1) + "-converge"
+				// The deep review report, the fix contract, every earlier
+				// round's in round order, then the previous round's snapshot.
+				inputs := []contract.Ref{outputs["input"], outputs["implement"], outputs["pull-request"], outputs[name+"-snapshot"], outputs["deep-review-report"]}
+				for j := 0; j < k; j++ {
+					inputs = append(inputs, outputs[reportKey(j)])
 				}
-				if !reflect.DeepEqual(c.request.Inputs, []contract.Ref{outputs["input"], outputs["implement"], outputs["pull-request"], outputs[name+"-snapshot"], outputs[previousReport]}) || c.request.Feedback != nil {
+				if k > 1 {
+					inputs = append(inputs, outputs[roundName(k-1)+"-snapshot"])
+				}
+				if !reflect.DeepEqual(c.request.Inputs, inputs) || c.request.Feedback != nil {
 					t.Fatalf("round %d inputs %+v feedback %+v", k, c.request.Inputs, c.request.Feedback)
 				}
 				want = append(want, decision{Scope: "root/" + name, Name: "converge-verified", Refs: []contract.Ref{outputs[name+"-converge"]}})
@@ -311,8 +316,9 @@ func TestConvergeTermination(t *testing.T) {
 // A quiet round stalls the rounds only after a quiet round before it, with
 // both waits settled, no update of the pull request during the round, and
 // the same state in both snapshots, whatever the waits' details, the read
-// time and the order of check runs, statuses and threads; updated_at or any
-// other recorded value differing is another state.
+// time and the order of check runs, statuses, threads and the comment
+// index's lists; updated_at, a comment edited in place or any other
+// recorded value differing is another state.
 func TestStalls(t *testing.T) {
 	str := func(v string) *string { return &v }
 	const updated = "2001-02-03T04:05:06Z"
@@ -323,6 +329,11 @@ func TestStalls(t *testing.T) {
 			CheckRuns:         []checkRunObserved{{ID: 1, Status: "completed", Conclusion: str("success")}, {ID: 2, Status: "completed", Conclusion: str("failure")}},
 			Statuses:          []statusObserved{{Context: "a", State: "success"}, {Context: "b", State: "failure"}},
 			UnresolvedThreads: []threadObserved{{ID: "PRRT_1"}, {ID: "PRRT_2"}},
+			Comments: commentsObserved{
+				ReviewComments: []reviewCommentObserved{{ID: 1, Author: str("a"), CreatedAt: "t1", UpdatedAt: "t1"}, {ID: 2, Author: str("b"), CreatedAt: "t2", UpdatedAt: "t2"}},
+				IssueComments:  []issueCommentObserved{{ID: 3, Author: str("a"), CreatedAt: "t1", UpdatedAt: "t1"}, {ID: 4, CreatedAt: "t2", UpdatedAt: "t2"}},
+				Reviews:        []reviewObserved{{ID: 5, Author: str("a"), State: "COMMENTED", SubmittedAt: str("t1")}, {ID: 6, State: "PENDING"}},
+			},
 		}
 	}
 	for _, tc := range []struct {
@@ -340,12 +351,22 @@ func TestStalls(t *testing.T) {
 			slices.Reverse(s.CheckRuns)
 			slices.Reverse(s.Statuses)
 			slices.Reverse(s.UnresolvedThreads)
+			slices.Reverse(s.Comments.ReviewComments)
+			slices.Reverse(s.Comments.IssueComments)
+			slices.Reverse(s.Comments.Reviews)
 		}, false, updated, true},
 		{"previous-not-quiet", func(*prStateRecord) {}, true, updated, false},
 		{"wait-timed-out", func(s *prStateRecord) { s.Wait.Outcome = "timed_out" }, false, updated, false},
 		{"updated-during-the-round", func(*prStateRecord) {}, false, "2001-02-03T04:05:07Z", false},
 		{"updated-between-the-snapshots", func(s *prStateRecord) { s.PullRequest.UpdatedAt = "2001-02-03T04:05:07Z" }, false, "2001-02-03T04:05:07Z", false},
 		{"conclusion", func(s *prStateRecord) { s.CheckRuns[1].Conclusion = str("success") }, false, updated, false},
+		{"issue-comment-edited", func(s *prStateRecord) { s.Comments.IssueComments[0].UpdatedAt = "t3" }, false, updated, false},
+		{"review-comment-added", func(s *prStateRecord) {
+			s.Comments.ReviewComments = append(s.Comments.ReviewComments, reviewCommentObserved{ID: 7, Author: str("a"), CreatedAt: "t3", UpdatedAt: "t3"})
+		}, false, updated, false},
+		{"review-submitted", func(s *prStateRecord) {
+			s.Comments.Reviews[1].State, s.Comments.Reviews[1].SubmittedAt = "COMMENTED", str("t3")
+		}, false, updated, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			previous, state := base(), base()
@@ -1358,6 +1379,26 @@ func TestCommentRuleInEveryCodeWriter(t *testing.T) {
 	} {
 		if got := strings.Count(c.requirements, commentCleanup); got != c.want {
 			t.Errorf("%s requirements carry the comment rule %d times, want %d", c.step, got, c.want)
+		}
+	}
+}
+
+// TestPublicTextRule pins the public text rule to the publish and converge
+// Steps, which write the pull request body and replies and their commit
+// messages, once each, and to no other Step.
+func TestPublicTextRule(t *testing.T) {
+	for _, c := range []struct {
+		step, requirements string
+		want               int
+	}{
+		{"implement", implementRequirements, 0},
+		{"publish", publishRequirements, 1},
+		{"fix", fixRequirements, 0},
+		{"converge", fmt.Sprintf(convergeRequirements, convergeTimeout), 1},
+		{"pre-PR review", reviewRequirements, 0},
+	} {
+		if got := strings.Count(c.requirements, publicText); got != c.want {
+			t.Errorf("%s requirements carry the public text rule %d times, want %d", c.step, got, c.want)
 		}
 	}
 }
