@@ -596,6 +596,145 @@ func TestRounds(t *testing.T) {
 					t.Errorf("rounds = %+v", out)
 				}
 			}},
+		{name: "two quiet continue rounds after T1 run a T4 direction check that may pass", verdict: allSupported, stewards: "T1 T4",
+			policy: func(p *RoundPolicy) { p.DirectionCheckEvery, p.MaxRounds = 2, 6 },
+			roles:  "intake facts fact-check investigator fact-check investigator investigator investigator",
+			agent: func(t *testing.T, c investigatorCall) string {
+				c.round0(t, func(v *Round) {
+					if c.round > 1 {
+						v.FactsUpdate, v.Identity = []Fact{}, nil
+					}
+					if c.round == 4 {
+						ends(v)
+					}
+				})
+				return ""
+			},
+			steward: func(t *testing.T, call agentCall) string {
+				if want := fmt.Sprintf(stewardRequirements, call.Task.Trigger); !strings.Contains(call.Task.Requirements, want) {
+					t.Errorf("%s requirements = %q", call.Task.Trigger, call.Task.Requirements)
+				}
+				call.reply(t, stewardVerdict(call, "pass"), nil)
+				return ""
+			},
+			check: func(t *testing.T, out Rounds, calls []investigatorCall, _ []string) {
+				// Round 1 ran T1, so it does not count; rounds 2 and 3 do.
+				if t4 := out.Stewards[1]; t4.Round != 3 || t4.Verdict != "pass" {
+					t.Errorf("T4 after round %d verdict %s, want a pass after round 3", t4.Round, t4.Verdict)
+				}
+				if fb := calls[3].Request.Feedback; fb != nil {
+					t.Errorf("round 4 feedback = %+v, want none after a pass", fb)
+				}
+			}},
+		{name: "a T4 challenge reaches the next round and does not count as a challenge", verdict: allSupported, stewards: "T1 T4 T2a T2b",
+			policy: func(p *RoundPolicy) { p.DirectionCheckEvery, p.MaxRounds, p.MaxChallenges = 2, 6, 1 },
+			roles:  "intake facts fact-check investigator fact-check investigator investigator investigator",
+			agent: func(t *testing.T, c investigatorCall) string {
+				c.round0(t, func(v *Round) {
+					if c.round > 1 {
+						v.FactsUpdate, v.Identity = []Fact{}, nil
+					}
+					if c.round == 4 {
+						v.Status, v.DeployedBuilds, v.Candidate = "candidate", deployedBuild(), codeClaim("b1", nil)
+					}
+				})
+				return ""
+			},
+			steward: func(t *testing.T, call agentCall) string {
+				verdict := "pass"
+				if call.Task.Trigger == "T4" {
+					verdict = "challenge"
+				}
+				call.reply(t, stewardVerdict(call, verdict), nil)
+				return ""
+			},
+			check: func(t *testing.T, out Rounds, calls []investigatorCall, _ []string) {
+				// A counted T4 would spend the one challenge and skip T2a.
+				fb := calls[3].Request.Feedback
+				if fb == nil || !strings.Contains(fb.Message, "The steward (T4) challenged: [ORCH-CB4]") || !slices.Contains(fb.Refs, out.Stewards[1].Ref) {
+					t.Errorf("round 4 feedback = %+v", fb)
+				}
+				if !out.Passed() || out.Limit != "" || out.Claims[0].T2a != out.Stewards[2].Ref {
+					t.Errorf("rounds = %+v", out)
+				}
+			}},
+		{name: "any steward call restarts the quiet round count", verdict: allSupported, stewards: "T1 T3 T4",
+			policy: func(p *RoundPolicy) { p.DirectionCheckEvery, p.MaxRounds = 2, 8 },
+			roles:  "intake facts fact-check investigator fact-check investigator investigator investigator investigator investigator",
+			agent: func(t *testing.T, c investigatorCall) string {
+				c.round0(t, func(v *Round) {
+					if c.round > 1 {
+						v.FactsUpdate, v.Identity = []Fact{}, nil
+					}
+					switch c.round {
+					case 3:
+						v.Status = "stuck"
+					case 6:
+						ends(v)
+					}
+				})
+				return ""
+			},
+			check: func(t *testing.T, out Rounds, _ []investigatorCall, _ []string) {
+				// Without the T3 restart, rounds 2 and 4 would run T4 after round 4.
+				if t4 := out.Stewards[2]; t4.Round != 5 {
+					t.Errorf("T4 after round %d, want after round 5", t4.Round)
+				}
+			}},
+		{name: "a direction check every 0 rounds runs no T4", verdict: allSupported,
+			policy: func(p *RoundPolicy) { p.DirectionCheckEvery, p.MaxRounds = 0, 6 },
+			roles:  "intake facts fact-check investigator fact-check investigator investigator investigator",
+			agent: func(t *testing.T, c investigatorCall) string {
+				c.round0(t, func(v *Round) {
+					if c.round > 1 {
+						v.FactsUpdate, v.Identity = []Fact{}, nil
+					}
+					if c.round == 4 {
+						ends(v)
+					}
+				})
+				return ""
+			}},
+		{name: "a quiet last round gets no direction check", verdict: allSupported,
+			policy: func(p *RoundPolicy) { p.DirectionCheckEvery, p.MaxRounds = 2, 3 },
+			roles:  "intake facts fact-check investigator fact-check investigator investigator",
+			agent: func(t *testing.T, c investigatorCall) string {
+				c.round0(t, func(v *Round) {
+					if c.round > 1 {
+						v.FactsUpdate, v.Identity = []Fact{}, nil
+					}
+				})
+				return ""
+			},
+			check: func(t *testing.T, out Rounds, _ []investigatorCall, _ []string) {
+				if out.Limit != LimitRounds || len(out.Records) != 3 {
+					t.Errorf("rounds = %+v", out)
+				}
+			}},
+		{name: "with the default every, four continue rounds before a candidate run T4 after round 3", verdict: allSupported, stewards: "T1 T4 T2a T2b",
+			policy: func(p *RoundPolicy) {
+				p.DirectionCheckEvery, p.MaxRounds = DefaultConfig().Policy.DirectionCheckEvery, DefaultConfig().Policy.MaxRounds
+			},
+			roles: "intake facts fact-check investigator fact-check investigator investigator investigator investigator",
+			agent: func(t *testing.T, c investigatorCall) string {
+				c.round0(t, func(v *Round) {
+					if c.round > 1 {
+						v.FactsUpdate, v.Identity = []Fact{}, nil
+					}
+					if c.round == 5 {
+						v.Status, v.DeployedBuilds, v.Candidate = "candidate", deployedBuild(), codeClaim("b1", nil)
+					}
+				})
+				return ""
+			},
+			check: func(t *testing.T, out Rounds, _ []investigatorCall, _ []string) {
+				if t4, t2a := out.Stewards[1], out.Stewards[2]; t4.Round != 3 || t2a.Round != 5 || !out.Passed() {
+					t.Errorf("T4 after round %d, T2a after round %d, passed %v; want T4 after round 3 and T2a after round 5", t4.Round, t2a.Round, out.Passed())
+				}
+			}},
+		{name: "a negative direction check interval fails the policy", verdict: allSupported, policy: func(p *RoundPolicy) { p.DirectionCheckEvery = -1 },
+			roles: "intake facts fact-check", fails: "DirectionCheckEvery: got -1",
+			agent: func(t *testing.T, c investigatorCall) string { return "" }},
 		{name: "audit findings reach the next round and a finding without a recorded entry is repaired", verdict: allSupported,
 			roles: "intake facts fact-check investigator fact-check investigator fact-check",
 			agent: func(t *testing.T, c investigatorCall) string {

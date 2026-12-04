@@ -41,6 +41,8 @@ flowchart TD
         T1{{"Steward T1<br/>pass or challenge"}}
         NEXT{"round status"}
         T3{{"Steward T3, not on the last round<br/>redirect only, not counted as a challenge"}}
+        T4Q{"DirectionCheckEvery continue rounds without a steward call<br/>since the last one, and not the last round?<br/>0 disables"}
+        T4{{"Steward T4, direction check<br/>pass or challenge, not counted as a challenge"}}
         CHK1{"T1 challenged and a round is left?"}
         CHK2{"challenge limit spent?"}
         T2a{{"Steward T2a<br/>pass or challenge"}}
@@ -63,7 +65,10 @@ flowchart TD
         FC --> LEDG --> PERM --> OBS --> V1 --> T1Q
         T1Q -- yes --> T1 --> NEXT
         T1Q -- no --> NEXT
-        NEXT -- continue --> VIS --> MAXR
+        NEXT -- continue --> T4Q
+        T4Q -- yes --> T4 --> VIS
+        T4Q -- no --> VIS
+        VIS --> MAXR
         NEXT -- stuck --> T3 --> MAXR
         NEXT -- candidate --> CHK1
         CHK1 -- yes --> MAXR
@@ -111,7 +116,7 @@ flowchart TD
     classDef judge fill:#e6f4ea,stroke:#2e7d32,color:#000;
     classDef out fill:#f1f1f1,stroke:#555555,color:#000;
     class L1,START,SK,ATT,FB0,STATUS,RERUN,LEDG,PERM,OBS,CLAIM,DEL,SESS,ENDR,GAPS ctl;
-    class L2,RET,BUD,GO,T1Q,NEXT,CHK1,CHK2,CHK3,MAXR,RND ctl;
+    class L2,RET,BUD,GO,T1Q,NEXT,T4Q,CHK1,CHK2,CHK3,MAXR,RND ctl;
     class L3,INT,FACTS,VIS0,R,VIS,S3 work;
-    class L4,V0,FC,V1,T1,T3,T2a,T2b,PRO,CON,CROSS judge;
+    class L4,V0,FC,V1,T1,T3,T4,T2a,T2b,PRO,CON,CROSS judge;
     class L5,FAIL,REPORT out;

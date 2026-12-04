@@ -44,8 +44,12 @@ type RoundPolicy struct {
 	AuditTimeout   time.Duration
 	StewardTimeout time.Duration
 	// MaxChallenges is Cmax, the steward challenges at T1, T2a and T2b of
-	// the whole run; T3 redirections do not count.
+	// the whole run; T3 redirections and T4 direction checks do not count.
 	MaxChallenges int
+	// DirectionCheckEvery runs the steward at T4 once this many continue
+	// rounds have passed with no steward call; any steward call restarts
+	// the count. 0 disables T4.
+	DirectionCheckEvery int
 	// HandoffPercent is the context usage at which the session is strictly
 	// closed and the next round starts fresh.
 	HandoffPercent float64
@@ -58,6 +62,9 @@ type RoundPolicy struct {
 func (p RoundPolicy) check() error {
 	if p.MaxRounds < 1 || p.MaxRejections < 1 || p.MaxChallenges < 1 || p.TimeoutRetries < 0 || p.RoundTimeout <= 0 || p.CheckTimeout <= 0 || p.AuditTimeout <= 0 || p.StewardTimeout <= 0 {
 		return fmt.Errorf("round policy needs MaxRounds, MaxRejections and MaxChallenges of at least 1, TimeoutRetries of at least 0 and positive RoundTimeout, CheckTimeout, AuditTimeout and StewardTimeout")
+	}
+	if p.DirectionCheckEvery < 0 {
+		return fmt.Errorf("round policy DirectionCheckEvery: got %d; want 0 (disabled) or more", p.DirectionCheckEvery)
 	}
 	if math.IsNaN(p.HandoffPercent) || p.HandoffPercent <= 0 || p.HandoffPercent > 100 {
 		return fmt.Errorf("round policy needs a HandoffPercent in (0,100]")
@@ -164,6 +171,9 @@ func runRounds(ctx context.Context, r *engine.Run, skills Skills, s0 S0, models 
 	var feedback *engine.Feedback
 	var last engine.StepResult
 	visionUsed, challenges := 0, 0
+	// quiet counts the continue rounds since the last steward call in
+	// which no steward ran; it triggers T4.
+	quiet := 0
 	// vision runs one contract's vision requests and makes the results
 	// inputs of the next round.
 	// With dispatch false, as after the last round, every request gets a
@@ -293,8 +303,9 @@ func runRounds(ctx context.Context, r *engine.Run, skills Skills, s0 S0, models 
 		if err := root.Decision(ctx, fmt.Sprintf("round-%d-recorded", n), "Investigation round accepted with status "+round.Status+"; not a verified finding", []contract.Ref{ref}); err != nil {
 			return out, err
 		}
-		// ask runs the steward at a trigger, records it and adds a
-		// challenge to the next round's feedback.
+		// ask runs the steward at a trigger, records it, restarts the quiet
+		// round count and adds a challenge to the next round's feedback.
+		asked := false
 		ask := func(trigger string) (Steward, error) {
 			key := fmt.Sprintf("steward-%s-round-%d", strings.ToLower(trigger), n)
 			skipped := trigger == "T2b" && out.Limit == LimitChallenges
@@ -305,8 +316,9 @@ func runRounds(ctx context.Context, r *engine.Run, skills Skills, s0 S0, models 
 			}
 			out.Stewards = append(out.Stewards, StewardRecord{Trigger: trigger, Round: n, Ref: sref, Verdict: v.Verdict})
 			inputs = append(inputs, LabeledRef{fmt.Sprintf("steward %s after round %d", trigger, n), sref})
+			quiet, asked = 0, true
 			if v.Verdict == "challenge" {
-				if trigger != "T3" {
+				if trigger != "T3" && trigger != "T4" {
 					challenges++
 				}
 				feedback = joinFeedback(challengeFeedback(sref, v), feedback)
@@ -326,6 +338,17 @@ func runRounds(ctx context.Context, r *engine.Run, skills Skills, s0 S0, models 
 		}
 		switch round.Status {
 		case "blocked":
+		case "continue":
+			// The count reads only the round status, never its content. No
+			// round would act on a challenge after the last one.
+			if !asked {
+				quiet++
+			}
+			if policy.DirectionCheckEvery > 0 && quiet >= policy.DirectionCheckEvery && n < policy.MaxRounds {
+				if _, err := ask("T4"); err != nil {
+					return out, err
+				}
+			}
 		case "candidate":
 			// With no round left the candidate is still gated.
 			if t1Challenge && n < policy.MaxRounds {
