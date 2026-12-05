@@ -4,6 +4,8 @@
 
 執行：`PWC_TRIAGE_SKILLS_DIR=<私有 skill 目錄> pi-workflow-controller run jira-triage "<TICKET-KEY> 其他提示"`。Prompt 必須以票號開頭；其後的文字只是候選來源，不是授權。模型與限額在 `triage.DefaultConfig()` 與 `triage.RunPolicy()`，數值是保守起點，待 live 調整。
 
+選用的 A/B 影子比較：設定 `PWC_AB_STRATEGY=<策略檔>` 時，CLI 啟動即載入 JSON 策略檔，不合法時所有子命令以錯誤結束，執行其他 workflow 時拒絕。欄位為 `pick`（`a`、`b` 或 `random`；`random` 在 process 啟動時以 `crypto/rand` 擲一次，整條 run 同一個 arm）、`reserve` 與 `shadow_wait`（Go duration 字串，皆須為正）、`roles`（session role 名稱 `triage-<stage>` 對應 `a`、`b` 兩個模型，模型欄位為 `provider`、`id`、`thinking`）；未知欄位、缺欄位與未知角色都拒絕。`triage.ApplyRoleModels` 把被選 arm 的模型寫進本 workflow 的 Config，兩個 arm 都檢查：列出的角色讀到的每個欄位都是該 arm 的模型，未列出的角色不變，所以共用 rounds Validator 的 `triage-fact-check` 與 `triage-audit` 必須一起列且模型相同。另一個 arm 由 `internal/runtime/shadow` 以影子 session 跑：與 primary 並行啟動，只接該 session 第一次、無 feedback 的 dispatch（request 複本放在 `sessions/<handle>-shadow/attempts/<attempt-id>/`，workspace 改為 `sessions/<handle>-shadow/work`），primary 成功後最多再等 `min(shadow_wait, 剩餘時間 − reserve)`，primary 失敗則立即取消。影子輸出不進 Store、不是 Ref，配對資訊記在 `sessions/<handle>-shadow/shadow.json`。影子的啟動或派送失敗不使 run 失敗；影子 cleanup 未確認會併入 primary 的 cleanup 報告並使 run 失敗。這是經使用者同意的外部策略檔例外，範圍只限上述：環境變數啟用、fail closed、只涵蓋本 workflow 的已知角色。
+
 以下遵循 repo 根目錄的 [專案憲法](../AGENTS.md)。該文件規範本專案的開發／review，不是另行注入 workflow nodes 的共通指令或工具限制。
 
 ## 方向

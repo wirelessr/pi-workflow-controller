@@ -23,8 +23,9 @@ const workspaceRequirements = `Use the absolute workspace for scratch files, scr
 
 const citationRequirements = `Cite only the citable_inputs of this request or this contract's own evidence files.`
 
-// workDir is the run-owned scratch directory every Step may write.
-const workDir = "triage-work"
+// WorkDir is the run-owned scratch directory every Step may write, relative
+// to the run directory.
+const WorkDir = "triage-work"
 
 // LabeledRef tells the Agent what an exact input is.
 type LabeledRef struct {
@@ -55,7 +56,7 @@ type task struct {
 }
 
 func newTask(r *engine.Run, role, ticket string, skills []string, requirements ...string) task {
-	t := task{Role: role, Ticket: ticket, Skills: skills, Workspace: filepath.Join(r.Dir(), workDir), Citable: []LabeledRef{}}
+	t := task{Role: role, Ticket: ticket, Skills: skills, Workspace: filepath.Join(r.Dir(), WorkDir), Citable: []LabeledRef{}}
 	parts := []string{baselineRequirements}
 	if len(skills) > 0 {
 		parts = append(parts, "Read each SKILL.md in skills in full before working, and follow it within these requirements.")

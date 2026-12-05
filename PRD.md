@@ -6,7 +6,7 @@
 
 建立本地、輕量、以 Go 開發並交付單一 Controller binary 的 workflow controller，使用 Bubble Tea TUI。Controller 管理獨立 Headless Pi processes，提供流程控制、context 隔離、逐角色模型綁定、檔案 contract 交接、檢核與 feedback loop。
 
-多種 workflow 以 Go 程式碼預先定義，不提供外部 workflow config、動態流程修改、DSL、GUI 編排或通用 DAG interpreter。「零配置」只指 workflow 定義方式，不代表不需要 Pi／Node、provider 認證或工具環境。
+多種 workflow 以 Go 程式碼預先定義，不提供外部 workflow config、動態流程修改、DSL、GUI 編排或通用 DAG interpreter。唯一例外是經使用者同意的 `jira-triage` A/B 影子策略檔：只由環境變數啟用、未知欄位或角色即拒絕、只在該 workflow 已知角色的兩個模型間選 arm，不改流程（見 [JIRA-TRIAGE](docs/JIRA-TRIAGE.md)）。「零配置」只指 workflow 定義方式，不代表不需要 Pi／Node、provider 認證或工具環境。
 
 目前產品 workflows 為 `smoke-echo`、固定 deep `code-review`（角色、模型、contracts、權限與業務結果見 [CODE-REVIEW](docs/CODE-REVIEW.md)）、`jira-triage`（見 [JIRA-TRIAGE](docs/JIRA-TRIAGE.md)）與 `code-change`（見 [CODE-CHANGE](docs/CODE-CHANGE.md)）。任何具體 workflow 的角色數量、名稱及順序都不是框架限制。
 

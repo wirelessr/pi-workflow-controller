@@ -2,10 +2,13 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -14,6 +17,7 @@ import (
 	"pi-workflow-controller/internal/contract"
 	"pi-workflow-controller/internal/engine"
 	"pi-workflow-controller/internal/runtime"
+	"pi-workflow-controller/internal/runtime/shadow"
 	"pi-workflow-controller/internal/tui"
 	"pi-workflow-controller/internal/workflows"
 	"pi-workflow-controller/internal/workflows/codechange"
@@ -21,15 +25,49 @@ import (
 )
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr, cliOptions{definitions: workflows.Definitions(os.Getenv(triage.SkillsDirEnv), os.Getenv("PWC_PI_CWD"), os.Getenv(codechange.SkillsDirEnv)), resources: workflows.Resources(), schemas: workflows.Schemas()}))
+	opts, err := mainOptions(os.Getenv)
+	if err != nil {
+		_, _ = fmt.Fprintln(os.Stderr, tui.SafeText(err.Error()))
+		os.Exit(2)
+	}
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr, opts))
+}
+
+// mainOptions builds the registered workflows from the environment. A set
+// shadow.StrategyEnv must name a valid strategy file for jira-triage roles,
+// or every command fails before it runs.
+func mainOptions(getenv func(string) string) (cliOptions, error) {
+	opts := cliOptions{resources: workflows.Resources(), schemas: workflows.Schemas()}
+	var configs []triage.Config
+	if path := getenv(shadow.StrategyEnv); path != "" {
+		strategy, err := shadow.Load(path)
+		if err != nil {
+			return opts, fmt.Errorf("%s: %w", shadow.StrategyEnv, err)
+		}
+		pairs := map[string]triage.ArmPair{}
+		for role, pair := range strategy.Roles {
+			pairs[role] = triage.ArmPair(pair)
+		}
+		config, err := triage.ApplyRoleModels(triage.DefaultConfig(), pairs, strategy.Arm)
+		if err != nil {
+			return opts, fmt.Errorf("%s: %w", shadow.StrategyEnv, err)
+		}
+		configs = append(configs, config)
+		opts.strategy = &strategy
+	}
+	opts.definitions = workflows.Definitions(getenv(triage.SkillsDirEnv), getenv("PWC_PI_CWD"), getenv(codechange.SkillsDirEnv), configs...)
+	return opts, nil
 }
 
 // Construction-time dependencies, never flags or workflow configuration.
+// The one exception is strategy, the user-approved external shadow strategy
+// file of jira-triage, which only shadow.StrategyEnv enables.
 type cliOptions struct {
 	definitions []engine.Definition
 	resources   []contract.Resource
 	schemas     []contract.SchemaDefinition
 	engine      engine.Options
+	strategy    *shadow.Strategy
 }
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer, opts cliOptions) int {
@@ -73,6 +111,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, opts cliOptio
 	if err != nil {
 		return fail(err)
 	}
+	if opts.strategy != nil && definition.Name != triage.Name {
+		return fail(fmt.Errorf("%s applies only to %s, not %s", shadow.StrategyEnv, triage.Name, definition.Name))
+	}
 	if err = contract.ValidatePrompt(args[2], definition.Policy.MaxPromptBytes); err != nil {
 		return fail(err)
 	}
@@ -102,10 +143,42 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, opts cliOptio
 			cancelProbe()
 		}
 	}
+	// The shadow decorator needs the Pi runtime before engine.New, which
+	// would otherwise build it; the run binds Observe and its directory after.
+	var bound atomic.Pointer[engine.Run]
+	var runDir string
+	if opts.strategy != nil {
+		ro := opts.engine.RuntimeOptions
+		ro.Policy = definition.Policy.Runtime
+		ro.Observe = func(ctx context.Context, o runtime.Observation) error {
+			r := bound.Load()
+			if r == nil {
+				return errors.New("runtime observation before the run exists")
+			}
+			return r.Observe(ctx, o)
+		}
+		primary, err := runtime.New(ro)
+		if err != nil {
+			return fail(err)
+		}
+		ro.Observe = nil
+		shadowPi, err := runtime.New(ro)
+		if err != nil {
+			return fail(err)
+		}
+		opts.engine.Runtime, err = shadow.New(shadow.Options{Primary: primary, Shadow: shadowPi, Strategy: *opts.strategy, Rewrites: func(shadowDir string) []shadow.Rewrite {
+			return []shadow.Rewrite{{From: filepath.Join(runDir, triage.WorkDir), To: filepath.Join(shadowDir, shadow.WorkDir)}}
+		}})
+		if err != nil {
+			return fail(err)
+		}
+	}
 	r, err := engine.New(context.Background(), definition, engine.Input{Prompt: args[2], LaunchCWD: cwd}, opts.engine)
 	if err != nil {
 		return fail(err)
 	}
+	runDir = r.Dir()
+	bound.Store(r)
 	watchDone, watchStopped := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(watchStopped)

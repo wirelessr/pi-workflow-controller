@@ -41,7 +41,7 @@ func runS0(ctx context.Context, r *engine.Run, skills Skills, models S0Models, f
 	}
 	root := r.Root()
 	out := S0{Ticket: caller.Ticket}
-	if err := os.MkdirAll(filepath.Join(r.Dir(), workDir), 0700); err != nil {
+	if err := os.MkdirAll(filepath.Join(r.Dir(), WorkDir), 0700); err != nil {
 		return out, err
 	}
 	out.Prompt, err = root.Attach(ctx, engine.AttachSpec{Key: "caller-prompt", Output: contract.Spec{SchemaID: PromptSchema}, Data: caller,

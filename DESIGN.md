@@ -8,7 +8,7 @@
 
 已確認的產品決策：
 
-- Go 單一 binary，Bubble Tea TUI；workflow、角色模型與防禦參數由 Go 程式碼定義。
+- Go 單一 binary，Bubble Tea TUI；workflow、角色模型與防禦參數由 Go 程式碼定義。唯一例外是經使用者同意、由環境變數啟用的 `jira-triage` A/B 影子策略檔（範圍見 [JIRA-TRIAGE](docs/JIRA-TRIAGE.md)）。
 - CLI：`pi-workflow-controller list`、`pi-workflow-controller run <workflow> "Prompt"`。
 - 每個 Controller 一個 run，可同時開多個 Controller；不做 crash resume、supervisor 或動態 workflow config。
 - 所有執行資料落在 `~/WIP/`，task ID 自動產生；Pi session 保持持久化，沿用既有 WebUI／hub。
@@ -27,18 +27,20 @@
 
 ```text
 cmd/pi-workflow-controller
+  ├── runtime/shadow ──> runtime
   ├── workflows ──> engine ──> runtime
   │       │           └─────> contract
   │       ├──> gitrepo
   │       └──> github ──> runtime
   └── tui ─────────> engine 的唯讀狀態與取消入口
 
-runtime、contract 不依賴 engine；gitrepo 不依賴其他內部 package；github 只依賴 runtime；所有核心 package 不依賴 tui。
+runtime、contract 不依賴 engine；runtime/shadow 只依賴 runtime；gitrepo 不依賴其他內部 package；github 只依賴 runtime；所有核心 package 不依賴 tui。
 ```
 
 | Package | 責任 | 明確排除 |
 |---|---|---|
 | `internal/runtime` | Pi 啟動、RPC codec、request map、session 觀測、dispatch 完成歸屬、process ownership 與清理；固定 gh／git 命令執行（REST GET、只接受 query 操作的 GraphQL 與 git；deadline、stdout 上限、stderr 不落地；GraphQL 的唯讀靠 query 為 caller 的常數） | 業務 schema、workflow 轉移、任意執行檔的命令執行 |
+| `internal/runtime/shadow` | A/B 影子策略檔的載入與 arm 擲選；`runtime.Runtime`／`Session` decorator：對策略列出的角色並行啟動影子 session，只把該 session 第一次、無 feedback 的 dispatch 複製並改寫路徑後在背景派給影子，primary 成功後有上限地等待，primary 結果原樣回傳；並行關閉，影子 cleanup 問題併入 primary 的 CleanupReport；sidecar `shadow.json` | 不進 Store、不產生 Ref、不驗收或判讀影子輸出、不認識 workflow 角色名、不改 engine |
 | `internal/gitrepo` | 自有 bare repository 與 worktree 的路徑保留；bare repository init、remote、pinned fetch 與可變 branch tip fetch 序列，git 經 caller 提供的 runner 執行；SameFile cleanup | Process 執行、唯讀或寫入政策、import 其他 internal package |
 | `internal/github` | 多個 workflow 共用的唯讀 GitHub REST 回應解讀（目前只有 compare 的祖先判定），命令經 `runtime.GitHubGET` | 命令執行、寫入、判定結果對 workflow 的意義 |
 | `internal/contract` | Run 目錄、attempt 檔案、schema registry、驗證與發布、digest 引用 | Pi RPC、業務真假判斷 |
@@ -269,7 +271,7 @@ func (s *Scope) Attach(ctx context.Context, spec AttachSpec) (contract.Ref, erro
 func (r *Run) ControllerAttached(ref contract.Ref) bool
 ```
 
-- 建構入口：`engine.New(ctx, Definition, Input, Options)`，先完成 definition/schema/prompt preflight，再建立 run；`Run.Execute()` 單次執行，回傳 outcome、exit code、result、cleanup、finalization errors 與 snapshot。`engine.NewRegistry` 提供穩定排序與查詢，沒有外部 workflow config。
+- 建構入口：`engine.New(ctx, Definition, Input, Options)`，先完成 definition/schema/prompt preflight，再建立 run；`Run.Execute()` 單次執行，回傳 outcome、exit code、result、cleanup、finalization errors 與 snapshot。`engine.NewRegistry` 提供穩定排序與查詢，沒有外部 workflow config；`jira-triage` 的影子策略檔例外由 cmd 載入並套進該 workflow 的 Config，engine 不感知。
 - `Run`、`Scope`、`SessionHandle` 是 concrete type。Workflow 不持有底層 Session 或 `exec.Cmd`。
 - `Step` 自動建 attempt，落 request，派送，檢查 execution，驗證並發布 output。任何階段失敗都留下結構化原因。派送文字指出 evidence 與 artifact 目錄；設定 `StepSpec.NoFiles` 的 Step（contract 不宣告任何檔案）改為說明不宣告檔案，驗收仍由 workflow 執行。
 - `StepWithRepair` 是 contract repair：在 `repairs` 次以內，ContractInvalid、IdentityMismatch 或 `validate` 回錯時，以同一 handle 在 `contract-repair-*` 子 scope 重派同一 key，Feedback 為具體診斷並保留原 Feedback 的 Refs；設定 `StepSpec.RepairKeepsWork` 的 Step（任務會寫入 contract 之外）在 repair 派送中，以「不新增或重複任何外部寫入或本機 commit，只依 feedback 重寫本 attempt 的 contract」取代「先執行任務」的開頭指示，其餘派送文字不變；其餘失敗原樣回傳。預算與驗收由 workflow 傳入；精確規則見該方法的 doc comment。

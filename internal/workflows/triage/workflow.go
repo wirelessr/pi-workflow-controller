@@ -13,6 +13,9 @@ import (
 // SkillsDirEnv names the private skill directory; the CLI reads it.
 const SkillsDirEnv = "PWC_TRIAGE_SKILLS_DIR"
 
+// Name is the registered workflow name.
+const Name = "jira-triage"
+
 // Config is every model and limit of one triage run.
 type Config struct {
 	S0          S0Models
@@ -53,10 +56,15 @@ func RunPolicy() engine.RunPolicy {
 }
 
 // Definition is the jira-triage workflow over the private skills in
-// skillsDir.
+// skillsDir, with DefaultConfig.
 func Definition(skillsDir string) engine.Definition {
-	config := DefaultConfig()
-	return engine.Definition{Name: "jira-triage", Description: "Investigate a Jira ticket: facts, identity, investigation rounds, independent verification, report", Version: "2", Policy: RunPolicy(),
+	return DefinitionWithConfig(skillsDir, DefaultConfig())
+}
+
+// DefinitionWithConfig is Definition with config instead of DefaultConfig,
+// for a config ApplyRoleModels returned.
+func DefinitionWithConfig(skillsDir string, config Config) engine.Definition {
+	return engine.Definition{Name: Name, Description: "Investigate a Jira ticket: facts, identity, investigation rounds, independent verification, report", Version: "2", Policy: RunPolicy(),
 		Execute: func(ctx context.Context, r *engine.Run, _ engine.Input) (engine.Result, error) {
 			return execute(ctx, r, skillsDir, config)
 		}}
