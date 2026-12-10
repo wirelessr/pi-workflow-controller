@@ -30,7 +30,8 @@ var pullRequestLink = regexp.MustCompile(`https://github\.com/([A-Za-z0-9_.-]+)/
 // confluenceLinks returns the page-link patterns of one host: the page id
 // (or, for the last, the short-link code) is submatch 1.
 func confluenceLinks(host string) []*regexp.Regexp {
-	base := `https://` + regexp.QuoteMeta(host)
+	host = strings.ToLower(host)
+	base := `(?i:https://` + regexp.QuoteMeta(host) + `)`
 	return []*regexp.Regexp{
 		regexp.MustCompile(base + `/wiki/spaces/[^/"\s\\]+/pages/([0-9]+)`),
 		regexp.MustCompile(base + `/wiki/pages/viewpage\.action\?pageId=([0-9]+)`),
@@ -39,11 +40,17 @@ func confluenceLinks(host string) []*regexp.Regexp {
 }
 
 // tinyPageID decodes a Confluence short-link code: the page id as a
-// little-endian integer in base64 with / and + written as - and _.
+// little-endian integer in base64 with / and + written as - and _, the
+// padding and trailing zero sextets dropped.
 func tinyPageID(code string) (string, bool) {
+	// Trailing zero sextets ("A") are dropped, so pad back to the 8-byte
+	// form (11 sextets and one "=") rather than only to a multiple of four.
 	s := strings.NewReplacer("-", "/", "_", "+").Replace(code)
-	raw, err := base64.StdEncoding.DecodeString(s + strings.Repeat("=", (4-len(s)%4)%4))
-	if err != nil || len(raw) == 0 || len(raw) > 8 {
+	if len(s) > 11 {
+		return "", false
+	}
+	raw, err := base64.StdEncoding.DecodeString(s + strings.Repeat("A", 11-len(s)) + "=")
+	if err != nil {
 		return "", false
 	}
 	var id uint64
@@ -56,11 +63,11 @@ func tinyPageID(code string) (string, bool) {
 // referenceKey names the document a URL points at, so one page or pull
 // request linked in different forms counts once; ok is false for any other
 // URL. The URL must start with the link, query and fragment may follow.
-func referenceKey(host, url string) (key, kind string, ok bool) {
+func referenceKey(links []*regexp.Regexp, url string) (key, kind string, ok bool) {
 	if m := pullRequestLink.FindStringSubmatch(url); m != nil && strings.HasPrefix(url, m[0]) {
 		return "pull-request:" + strings.ToLower(m[1]+"/"+m[2]) + "#" + m[3], referencePR, true
 	}
-	for n, re := range confluenceLinks(host) {
+	for n, re := range links {
 		m := re.FindStringSubmatch(url)
 		if m == nil || !strings.HasPrefix(url, m[0]) {
 			continue
@@ -79,10 +86,10 @@ func referenceKey(host, url string) (key, kind string, ok bool) {
 
 // referencedDocuments lists every Confluence page and pull request the raw
 // ticket text links to, by referenceKey, with the URL as first seen.
-func referencedDocuments(host string, raw ...[]byte) map[string]Reference {
+func referencedDocuments(links []*regexp.Regexp, raw ...[]byte) map[string]Reference {
 	found := map[string]Reference{}
 	add := func(url string) {
-		if key, kind, ok := referenceKey(host, url); ok {
+		if key, kind, ok := referenceKey(links, url); ok {
 			if _, dup := found[key]; !dup {
 				found[key] = Reference{URL: url, Kind: kind}
 			}
@@ -93,7 +100,7 @@ func referencedDocuments(host string, raw ...[]byte) map[string]Reference {
 		for _, m := range pullRequestLink.FindAllString(text, -1) {
 			add(m)
 		}
-		for _, re := range confluenceLinks(host) {
+		for _, re := range links {
 			for _, m := range re.FindAllString(text, -1) {
 				add(m)
 			}
@@ -108,6 +115,7 @@ func referencedDocuments(host string, raw ...[]byte) map[string]Reference {
 // listed document is available follows the common source rules.
 func checkReferences(ctx context.Context, ref contract.Ref, p contract.Publication[Intake], host string, check func(field string, s Source) error) error {
 	v := p.Data
+	links := confluenceLinks(host)
 	var raw [][]byte
 	for _, s := range append(append([]Source{v.Issue}, commentSources(v)...), linkedSources(v)...) {
 		if s.Status != "available" {
@@ -122,7 +130,7 @@ func checkReferences(ctx context.Context, ref contract.Ref, p contract.Publicati
 	listed := map[string]bool{}
 	for i, r := range v.References {
 		field := fmt.Sprintf("references[%d]", i)
-		key, kind, ok := referenceKey(host, r.URL)
+		key, kind, ok := referenceKey(links, r.URL)
 		if !ok {
 			return fmt.Errorf("%s.url: got %q; want a Confluence page URL on the ticket's host (/wiki/spaces/<space>/pages/<id>, /wiki/x/<code> or /wiki/pages/viewpage.action?pageId=<id>) or a GitHub pull request URL", field, r.URL)
 		}
@@ -138,7 +146,7 @@ func checkReferences(ctx context.Context, ref contract.Ref, p contract.Publicati
 		}
 	}
 	var missing []string
-	for key, r := range referencedDocuments(host, raw...) {
+	for key, r := range referencedDocuments(links, raw...) {
 		if !listed[key] {
 			missing = append(missing, r.Kind+" "+r.URL)
 		}

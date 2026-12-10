@@ -371,7 +371,7 @@ func checkIntakePublication(ctx context.Context, ref contract.Ref, p contract.Pu
 	if len(seen) != len(expected) {
 		return v, fmt.Errorf("linked: got %d entries; the raw issue has %d formal links", len(seen), len(expected))
 	}
-	if err := checkReferences(ctx, ref, p, u.Host, check); err != nil {
+	if err := checkReferences(ctx, ref, p, u.Hostname(), check); err != nil {
 		return v, err
 	}
 	sizes := map[string]int64{}

@@ -112,7 +112,7 @@
     },
     "references": {
       "type": "array",
-      "description": "One entry for every Confluence page on the ticket's host and every GitHub pull request that the raw issue, its comments or its linked issue snapshots link to, each document once; other linked documents may be added. source holds the document as retrieved, a pull request with its discussion and changes",
+      "description": "One entry for every Confluence page on the ticket's host and every GitHub pull request that the raw issue, its comments or its linked issue snapshots link to, each document once; further Confluence pages on that host or pull requests may be added. source holds the document as retrieved, a pull request with its discussion and changes",
       "items": {
         "type": "object",
         "additionalProperties": false,

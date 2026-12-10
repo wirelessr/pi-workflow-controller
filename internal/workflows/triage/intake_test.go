@@ -146,6 +146,22 @@ func TestCheckIntakePublication(t *testing.T) {
 			files["doc"] = []byte("page content")
 			v.References = []Reference{{"https://jira.example.invalid/wiki/spaces/ENG/pages/8809", referenceConfluence, Source{Status: "available", FileID: "doc"}}}
 		}, ""},
+		{"one page in two forms is listed once", func(v *Intake, files map[string][]byte) {
+			files["page-1"] = []byte(`{"startAt":1,"total":2,"comments":[{"id":"c2","body":"https://jira.example.invalid/wiki/spaces/ENG/pages/4217880/T and https://jira.example.invalid/wiki/x/GFx"}]}`)
+			files["doc"] = []byte("page content")
+			v.References = []Reference{{"https://jira.example.invalid/wiki/x/GFx", referenceConfluence, Source{Status: "available", FileID: "doc"}}}
+		}, ""},
+		{"page linked by viewpage is required", func(_ *Intake, files map[string][]byte) {
+			files["page-1"] = []byte(`{"startAt":1,"total":2,"comments":[{"id":"c2","body":"https://jira.example.invalid/wiki/pages/viewpage.action?pageId=77"}]}`)
+		}, "confluence-page https://jira.example.invalid/wiki/pages/viewpage.action?pageId=77"},
+		{"host of the link differs in case", func(_ *Intake, files map[string][]byte) {
+			files["page-1"] = []byte(`{"startAt":1,"total":2,"comments":[{"id":"c2","body":"https://JIRA.example.invalid/wiki/spaces/ENG/pages/5"}]}`)
+		}, "pages/5"},
+		{"link in an unavailable comment page is not scanned", func(v *Intake, files map[string][]byte) {
+			v.Comments[1].Source = Source{Status: "missing", Reason: "denied"}
+			v.Complete, v.Gaps = false, []Gap{{ID: "c", Text: "denied"}}
+			files["page-1"] = []byte(`{"startAt":1,"total":2,"comments":[{"id":"c2","body":"https://github.com/acme/repo/pull/5"}]}`)
+		}, ""},
 		{"page of another host is not required", func(_ *Intake, files map[string][]byte) {
 			files["page-1"] = []byte(`{"startAt":1,"total":2,"comments":[{"id":"c2","body":"https://other.example.invalid/wiki/spaces/ENG/pages/8845"}]}`)
 		}, ""},
@@ -363,5 +379,27 @@ func TestSchemaIDs(t *testing.T) {
 	}
 	if len(Schemas()) != len(want) {
 		t.Errorf("registered %d schemas, want %d", len(Schemas()), len(want))
+	}
+}
+
+func TestTinyPageID(t *testing.T) {
+	for _, tc := range []struct {
+		code, want string
+		ok         bool
+	}{
+		{"aSI", "8809", true},
+		{"GFx", "4217880", true},
+		{"AAAAC", "134217728", true},
+		{"AAAAg", "2147483648", true},
+		{"s4E9DwI", "8845623731", true},
+		{"AAAAAAAAAAAAA", "", false},
+		{"a*I", "", false},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			got, ok := tinyPageID(tc.code)
+			if got != tc.want || ok != tc.ok {
+				t.Fatalf("tinyPageID(%q) = %q, %t; want %q, %t", tc.code, got, ok, tc.want, tc.ok)
+			}
+		})
 	}
 }
