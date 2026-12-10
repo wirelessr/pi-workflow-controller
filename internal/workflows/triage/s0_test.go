@@ -222,6 +222,7 @@ func intakeFiles() (Intake, map[string][]byte) {
 		Issue: available("issue"), Fields: available("fields"),
 		Comments:    []CommentPage{{0, available("page-0")}, {1, available("page-1")}},
 		Linked:      []LinkedIssue{{"CASE-18", available("linked")}},
+		References:  []Reference{},
 		Attachments: []Attachment{{"a1", available("bundle"), available("unpack")}},
 		Complete:    true, Gaps: []Gap{}}, files
 }

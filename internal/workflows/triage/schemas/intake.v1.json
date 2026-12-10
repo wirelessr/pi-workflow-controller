@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://pi-workflow-controller.local/schemas/triage/intake.v1.json",
-  "description": "Mechanical retrieval of one ticket: raw issue, field metadata, every comment page, linked issue snapshots and attachments, each saved as an evidence file of this contract",
+  "description": "Mechanical retrieval of one ticket: raw issue, field metadata, every comment page, linked issue snapshots, the Confluence pages and pull requests the ticket text links to, and attachments, each saved as an evidence file of this contract",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -12,6 +12,7 @@
     "fields",
     "comments",
     "linked",
+    "references",
     "attachments",
     "complete",
     "gaps"
@@ -102,6 +103,34 @@
         "properties": {
           "key": {
             "type": "string"
+          },
+          "source": {
+            "$ref": "https://pi-workflow-controller.local/schemas/triage/intake.v1.json#/$defs/source"
+          }
+        }
+      }
+    },
+    "references": {
+      "type": "array",
+      "description": "One entry for every Confluence page on the ticket's host and every GitHub pull request that the raw issue, its comments or its linked issue snapshots link to, each document once; other linked documents may be added. source holds the document as retrieved, a pull request with its discussion and changes",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "url",
+          "kind",
+          "source"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "The URL as it appears in the ticket text"
+          },
+          "kind": {
+            "enum": [
+              "confluence-page",
+              "pull-request"
+            ]
           },
           "source": {
             "$ref": "https://pi-workflow-controller.local/schemas/triage/intake.v1.json#/$defs/source"

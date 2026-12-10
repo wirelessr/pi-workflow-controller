@@ -51,6 +51,7 @@ type Intake struct {
 	Fields      Source        `json:"fields"`
 	Comments    []CommentPage `json:"comments"`
 	Linked      []LinkedIssue `json:"linked"`
+	References  []Reference   `json:"references"`
 	Attachments []Attachment  `json:"attachments"`
 	Complete    bool          `json:"complete"`
 	Gaps        []Gap         `json:"gaps"`
@@ -189,7 +190,7 @@ func checkSource(field string, s Source, files []contract.FileEntry) (bool, erro
 }
 
 // checkIntakePublication cross-checks the inventory against the raw issue:
-// every comment page, formal link and attachment must be accounted for, and
+// every comment page, formal link, linked document and attachment must be accounted for, and
 // complete must equal what the raw sources prove.
 func checkIntakePublication(ctx context.Context, ref contract.Ref, p contract.Publication[Intake], ticket string) (Intake, error) {
 	v := p.Data
@@ -369,6 +370,9 @@ func checkIntakePublication(ctx context.Context, ref contract.Ref, p contract.Pu
 	}
 	if len(seen) != len(expected) {
 		return v, fmt.Errorf("linked: got %d entries; the raw issue has %d formal links", len(seen), len(expected))
+	}
+	if err := checkReferences(ctx, ref, p, u.Host, check); err != nil {
+		return v, err
 	}
 	sizes := map[string]int64{}
 	for _, a := range attachments {

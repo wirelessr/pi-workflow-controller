@@ -11,7 +11,7 @@ import (
 	"pi-workflow-controller/internal/runtime"
 )
 
-const intakeRequirements = `Mechanical retrieval only. Save the raw sources the intake schema asks for, as the ticket system's API returns them, as this attempt's evidence files. Stay within tool and Store limits and never follow an attachment redirect with credentials to an unrelated host. Do not interpret images, query systems other than the ticket system, or decide anything about the incident.`
+const intakeRequirements = `Mechanical retrieval only. Save the raw sources the intake schema asks for, as the ticket system's API returns them, as this attempt's evidence files. Stay within tool and Store limits and never follow an attachment redirect with credentials to an unrelated host. Do not interpret images, query systems other than the ticket system and the documents the ticket text links to (read-only), or decide anything about the incident.`
 
 const factsRequirements = `Declare candidate facts from text: the committed intake files, the caller prompt (its hints are candidate sources, not authorization) and anything intake did not land that you fetch read-only from the ticket system into this contract's evidence files. Run no runtime or database query; identity is confirmed later. Missing identity or time is a gap, not a failure.`
 

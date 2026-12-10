@@ -125,6 +125,56 @@ func TestCheckIntakePublication(t *testing.T) {
 		{"linked snapshot of another issue", func(_ *Intake, files map[string][]byte) {
 			files["linked"] = []byte(`{"key":"CASE-19","fields":{"a":1}}`)
 		}, "snapshot is of"},
+		{"page linked in a comment is listed", func(v *Intake, files map[string][]byte) {
+			files["page-1"] = []byte(`{"startAt":1,"total":2,"comments":[{"id":"c2","body":"see https://jira.example.invalid/wiki/spaces/ENG/pages/8845/Debugging?x=1"}]}`)
+			files["doc"] = []byte("page content")
+			v.References = []Reference{{"https://jira.example.invalid/wiki/spaces/ENG/pages/8845", referenceConfluence, Source{Status: "available", FileID: "doc"}}}
+		}, ""},
+		{"page linked in a comment is not listed", func(_ *Intake, files map[string][]byte) {
+			files["page-1"] = []byte(`{"startAt":1,"total":2,"comments":[{"id":"c2","body":"see https://jira.example.invalid/wiki/spaces/ENG/pages/8845/Debugging"}]}`)
+		}, "also link confluence-page https://jira.example.invalid/wiki/spaces/ENG/pages/8845;"},
+		{"pull request in a linked issue is listed", func(v *Intake, files map[string][]byte) {
+			files["linked"] = []byte(`{"key":"CASE-18","fields":{"description":"fix in https://github.com/Acme/Repo/pull/12/files"}}`)
+			files["doc"] = []byte("pr json")
+			v.References = []Reference{{"https://github.com/acme/repo/pull/12", referencePR, Source{Status: "available", FileID: "doc"}}}
+		}, ""},
+		{"pull request in a linked issue is not listed", func(_ *Intake, files map[string][]byte) {
+			files["linked"] = []byte(`{"key":"CASE-18","fields":{"description":"fix in https://github.com/acme/repo/pull/12"}}`)
+		}, "pull-request https://github.com/acme/repo/pull/12"},
+		{"page in the description named by its short link", func(v *Intake, files map[string][]byte) {
+			setIssue(files, func(f map[string]any) { f["description"] = "https://jira.example.invalid/wiki/x/aSI" })
+			files["doc"] = []byte("page content")
+			v.References = []Reference{{"https://jira.example.invalid/wiki/spaces/ENG/pages/8809", referenceConfluence, Source{Status: "available", FileID: "doc"}}}
+		}, ""},
+		{"page of another host is not required", func(_ *Intake, files map[string][]byte) {
+			files["page-1"] = []byte(`{"startAt":1,"total":2,"comments":[{"id":"c2","body":"https://other.example.invalid/wiki/spaces/ENG/pages/8845"}]}`)
+		}, ""},
+		{"extra listed document", func(v *Intake, files map[string][]byte) {
+			files["doc"] = []byte("pr json")
+			v.References = []Reference{{"https://github.com/acme/repo/pull/3", referencePR, Source{Status: "available", FileID: "doc"}}}
+		}, ""},
+		{"same document listed twice", func(v *Intake, files map[string][]byte) {
+			files["doc"] = []byte("pr json")
+			s := Source{Status: "available", FileID: "doc"}
+			v.References = []Reference{{"https://github.com/acme/repo/pull/3", referencePR, s}, {"https://github.com/ACME/repo/pull/3/files", referencePR, s}}
+		}, "same document as an earlier entry"},
+		{"reference of another kind", func(v *Intake, files map[string][]byte) {
+			files["doc"] = []byte("pr json")
+			v.References = []Reference{{"https://github.com/acme/repo/pull/3", referenceConfluence, Source{Status: "available", FileID: "doc"}}}
+		}, `want "pull-request"`},
+		{"reference that is neither a page nor a pull request", func(v *Intake, files map[string][]byte) {
+			files["doc"] = []byte("x")
+			v.References = []Reference{{"https://github.com/acme/repo/issues/3", referencePR, Source{Status: "available", FileID: "doc"}}}
+		}, "references[0].url"},
+		{"unavailable reference is a gap", func(v *Intake, files map[string][]byte) {
+			files["page-1"] = []byte(`{"startAt":1,"total":2,"comments":[{"id":"c2","body":"https://github.com/acme/repo/pull/9"}]}`)
+			v.References = []Reference{{"https://github.com/acme/repo/pull/9", referencePR, Source{Status: "missing", Reason: "no read access"}}}
+			v.Complete, v.Gaps = false, []Gap{{ID: "pr-9", Text: "no read access"}}
+		}, ""},
+		{"unavailable reference claimed complete", func(v *Intake, files map[string][]byte) {
+			files["page-1"] = []byte(`{"startAt":1,"total":2,"comments":[{"id":"c2","body":"https://github.com/acme/repo/pull/9"}]}`)
+			v.References = []Reference{{"https://github.com/acme/repo/pull/9", referencePR, Source{Status: "missing", Reason: "no read access"}}}
+		}, "first reason: references[0].source has status missing"},
 		{"missing attachment", func(v *Intake, _ map[string][]byte) { v.Attachments = []Attachment{} }, "attachments: got 0"},
 		{"truncated attachment", func(_ *Intake, files map[string][]byte) { files["bundle"] = []byte("cut") }, "bytes; the raw issue says"},
 		{"duplicate raw attachment ids", func(_ *Intake, files map[string][]byte) {
