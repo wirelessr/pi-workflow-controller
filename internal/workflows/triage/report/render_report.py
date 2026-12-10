@@ -107,7 +107,10 @@ def render(meta, data, documents):
     question = data["question"]
     sections.append("**問題**：" + plain(question["text"]) + "\n" + cited(question["evidence"], ""))
     para("答案", data["answer"])
-    sections.append("| 完整性 | 驗證結果 | 提前結束 |\n|---|---|---|\n| " + inline(data["completeness"]) + " | " + inline(claim["outcome"]) + " | "
+    open_gaps = [g for g in data["gaps"] if g["disposition"] == "open"]
+    open_ids = [g["id"] for g in open_gaps] + [g["id"] for g in data["new_gaps"]]
+    sections.append("| 完整性 | 驗證結果 | 未解缺口 | 提前結束 |\n|---|---|---|---|\n| " + inline(data["completeness"]) + " | " + inline(claim["outcome"]) + " | "
+                    + str(len(open_ids)) + " 筆（" + str(len(set(open_ids))) + " 個不同 id） | "
                     + (oneline(data["limit"]) if data["limit"] else "無") + " |\n")
     para("把握程度", data["certainty"])
 
@@ -121,7 +124,11 @@ def render(meta, data, documents):
     for n, action in enumerate(data["actions"], 1):
         sections.append(str(n) + ". **" + oneline(action["audience"]) + "**：" + oneline(action["action"]) + "\n   - 理由：" + oneline(action["reason"]) + "\n" + cited(action["evidence"]))
 
-    opened = [g for g in data["gaps"] if g["disposition"] == "open"]
+    # One id carried through several rounds is listed together, in the order its first entry appears.
+    first = {}
+    for gap in open_gaps:
+        first.setdefault(gap["id"], len(first))
+    opened = sorted(open_gaps, key=lambda g: first[g["id"]])
     sections.append("## 未解問題與下一步\n")
     for gap in opened:
         sections.append("- 未解缺口 " + inline(gap["id"]) + "：" + oneline(recorded(gap)) + "\n  - 說明：" + oneline(gap["note"]) + "\n" + cited(gap["evidence"], "  "))
