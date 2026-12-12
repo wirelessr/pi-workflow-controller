@@ -51,6 +51,14 @@ func (r *Run) OpenSession(ctx context.Context, role RoleSpec) (*SessionHandle, e
 			role.CWD = r.input.LaunchCWD
 		}
 	}
+	// The handle and the committed role hold the model that starts, so the
+	// drift checks compare against it.
+	model, err := r.ResolveModel(role.Model)
+	if err != nil {
+		r.mu.Unlock()
+		return nil, err
+	}
+	role.Model = model
 	if !validName(role.Name) || role.Model.Provider == "" || role.Model.ID == "" || role.Model.Thinking == "" || !filepath.IsAbs(role.CWD) || (selectedDefault && strings.ContainsRune(role.CWD, '\x00')) {
 		r.mu.Unlock()
 		return nil, newFailure(InvalidDefinition, "OpenSession", "explicit role/model/thinking and absolute cwd required")
@@ -79,7 +87,7 @@ func (r *Run) OpenSession(ctx context.Context, role RoleSpec) (*SessionHandle, e
 	h := &SessionHandle{run: r, id: contract.NewID(), role: role, ready: make(chan struct{}), closeDone: make(chan struct{})}
 	r.handles[h.id] = h
 	r.ownerMu.Unlock()
-	err := r.commitLocked("SessionStarting", map[string]any{"handle_id": h.id, "role": role}, func(uint64) {
+	err = r.commitLocked("SessionStarting", map[string]any{"handle_id": h.id, "role": role}, func(uint64) {
 		r.state.Sessions[h.id] = SessionStatus{ID: h.id, Role: role, State: "Starting", Health: "Offline"}
 	})
 	r.mu.Unlock()

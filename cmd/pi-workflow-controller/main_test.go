@@ -123,12 +123,16 @@ func TestCLIList(t *testing.T) {
 	}
 }
 
-// TestCLIMainSubprocess runs main as the binary does.
+// TestCLIMainSubprocess runs main as the binary does; PWC_CLI_MAIN_COMMAND
+// list runs list instead.
 func TestCLIMainSubprocess(t *testing.T) {
 	if os.Getenv("PWC_CLI_MAIN") != "1" {
 		return
 	}
 	os.Args = []string{"pi-workflow-controller", "run", "code-change", "owner/repo design.md"}
+	if os.Getenv("PWC_CLI_MAIN_COMMAND") == "list" {
+		os.Args = []string{"pi-workflow-controller", "list"}
+	}
 	main()
 }
 

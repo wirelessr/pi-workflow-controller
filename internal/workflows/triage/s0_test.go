@@ -83,6 +83,9 @@ var harnessPercent = ptr(10.0)
 // harnessPolicy adjusts the run policy; nil keeps the default.
 var harnessPolicy func(*engine.RunPolicy)
 
+// harnessModelMap is the run's model map; nil runs without one.
+var harnessModelMap engine.ModelMap
+
 type harnessResult struct {
 	Report engine.Report
 	Run    *engine.Run
@@ -139,7 +142,7 @@ func runHarness(t *testing.T, prompt string, execute engine.Workflow, agent func
 		t.Fatal(err)
 	}
 	r, err = engine.New(ctx, engine.Definition{Name: "triage-fixture", Version: "1", Policy: policy, Execute: execute},
-		engine.Input{Prompt: prompt, LaunchCWD: dir}, engine.Options{BaseDir: dir, Schemas: registry, Runtime: pi, PiVersion: "0.84.3"})
+		engine.Input{Prompt: prompt, LaunchCWD: dir}, engine.Options{BaseDir: dir, Schemas: registry, Runtime: pi, PiVersion: "0.84.3", ModelMap: harnessModelMap})
 	if err != nil {
 		t.Fatal(err)
 	}

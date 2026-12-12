@@ -239,7 +239,9 @@ func checkVerifierOwner(r *engine.Run, attemptID, group, key, role string, model
 	snapshot := r.Snapshot()
 	attempt, ok := snapshot.Attempts[attemptID]
 	owner, owned := snapshot.Sessions[attempt.HandleID]
-	if !ok || !owned || owner.Role.Name != "triage-verify-"+role || owner.Role.Model != model || owner.State != "Closed" || attempt.Key != key || !strings.Contains(attempt.Scope, "/"+group+"/") {
+	// The committed role holds the model the session started.
+	started, err := r.ResolveModel(model)
+	if !ok || !owned || err != nil || owner.Role.Name != "triage-verify-"+role || owner.Role.Model != started || owner.State != "Closed" || attempt.Key != key || !strings.Contains(attempt.Scope, "/"+group+"/") {
 		return fmt.Errorf("verification %s must come from a closed fresh %s session of its model", attemptID, role)
 	}
 	for id, other := range snapshot.Attempts {

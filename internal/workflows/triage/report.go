@@ -292,7 +292,8 @@ func checkReportOwner(r *engine.Run, attemptID string, model runtime.ModelSpec) 
 	snapshot := r.Snapshot()
 	attempt, ok := snapshot.Attempts[attemptID]
 	owner, owned := snapshot.Sessions[attempt.HandleID]
-	if !ok || !owned || owner.Role.Name != "triage-report" || owner.Role.Model != model || owner.State != "Closed" || attempt.Key != "report" {
+	started, err := r.ResolveModel(model)
+	if !ok || !owned || err != nil || owner.Role.Name != "triage-report" || owner.Role.Model != started || owner.State != "Closed" || attempt.Key != "report" {
 		return fmt.Errorf("report %s must come from a closed fresh report session of its model", attemptID)
 	}
 	return nil

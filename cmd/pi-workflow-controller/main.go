@@ -33,11 +33,23 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr, opts))
 }
 
+// modelMapEnv names the model map file, the absolute path of an
+// engine.LoadModelMap file.
+const modelMapEnv = "PWC_MODEL_MAP"
+
 // mainOptions builds the registered workflows from the environment. A set
 // shadow.StrategyEnv must name a valid strategy file for jira-triage roles,
-// or every command fails before it runs.
+// and a set modelMapEnv a valid model map, or every command fails before it
+// runs.
 func mainOptions(getenv func(string) string) (cliOptions, error) {
 	opts := cliOptions{resources: workflows.Resources(), schemas: workflows.Schemas()}
+	if path := getenv(modelMapEnv); path != "" {
+		modelMap, err := engine.LoadModelMap(path)
+		if err != nil {
+			return opts, fmt.Errorf("%s: %w", modelMapEnv, err)
+		}
+		opts.engine.ModelMap = modelMap
+	}
 	var configs []triage.Config
 	if path := getenv(shadow.StrategyEnv); path != "" {
 		strategy, err := shadow.Load(path)
@@ -62,7 +74,8 @@ func mainOptions(getenv func(string) string) (cliOptions, error) {
 // Construction-time dependencies, never flags or workflow configuration.
 // The external configuration exceptions are listed only in AGENTS.md;
 // strategy is one of them, the jira-triage shadow strategy file, which only
-// shadow.StrategyEnv enables.
+// shadow.StrategyEnv enables; engine.ModelMap, which only modelMapEnv
+// enables, is the other.
 type cliOptions struct {
 	definitions []engine.Definition
 	resources   []contract.Resource

@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,6 +27,9 @@ type Options struct {
 	// PiDefaultCWD is used only when a role leaves CWD empty. Relative paths
 	// are anchored to Input.LaunchCWD, without changing persisted input.
 	PiDefaultCWD string
+	// ModelMap, when set, remaps every declared model at OpenSession; a
+	// declared model it does not list fails closed. New copies it.
+	ModelMap ModelMap
 	// SyncFile is fixed at construction and shared with this run's Store.
 	// Nil uses os.File.Sync. Callers must support concurrent file syncs.
 	SyncFile func(*os.File) error
@@ -40,6 +44,7 @@ type Run struct {
 	definition                           Definition
 	input                                Input
 	piDefaultCWD                         string
+	modelMap                             ModelMap
 	store                                *contract.Store
 	schemas                              *contract.Registry
 	fs                                   *os.Root
@@ -127,6 +132,7 @@ func New(ctx context.Context, def Definition, input Input, opts Options) (*Run, 
 	life, cancel := context.WithCancelCause(timed)
 	r := &Run{definition: def, input: input, store: store, schemas: opts.Schemas, fs: fs, syncFile: opts.SyncFile, ctx: life, cancel: cancel, deadlineCancel: deadlineCancel, deadline: deadline, accepting: true, changed: make(chan struct{}, 1), handles: make(map[string]*SessionHandle), publications: make(map[string]publication), invocations: make(map[string]string), retryAncestors: make(map[string][]string), observations: make(chan runtime.Observation, p.Runtime.ObservationQueue), observationStop: make(chan struct{}), observationDone: make(chan struct{}), cleanupDone: make(chan struct{})}
 	r.piDefaultCWD = defaultCWD
+	r.modelMap = maps.Clone(opts.ModelMap)
 	r.workflowDone = make(chan struct{})
 	r.root = r.newScope("root", nil)
 	r.state = Snapshot{Version: 1, TaskID: store.TaskID(), RunID: store.RunID(), Workflow: def.Name, WorkflowVersion: def.Version, ControllerVersion: opts.ControllerVersion, PiVersion: opts.PiVersion, Input: input, Policy: p, CreatedAt: created, State: Created, StatePersisted: true, Attempts: make(map[string]AttemptState), Invocations: make(map[string]InvocationState), Sessions: make(map[string]SessionStatus), Retries: make(map[string]RetryStatus)}
