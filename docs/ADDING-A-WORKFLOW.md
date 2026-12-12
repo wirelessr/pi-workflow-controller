@@ -9,11 +9,10 @@
 先在 repo 核對 `git status --short`、`git rev-parse HEAD`，確認實際基線；不要覆蓋不明來源的未提交變更。
 
 1. [README](../README.md)：目前功能、CLI、執行前提、收取結果與 resume。
-2. [PRD](../PRD.md)：已確認的產品範圍，特別是 Controller 唯一派工、使用者執行中只觀看。
-3. [DESIGN](../DESIGN.md) 與 [IMPLEMENTATION](../IMPLEMENTATION.md)：框架語義與維護責任；[VERIFICATION](VERIFICATION.md) 定義分組 gates，不記實際執行結果。API 以 source 宣告及立即 callers 為準。
-4. [FINAL-DELIVERY](FINAL-DELIVERY.md)：`FinalSelection`、產出／producer session 定位與失敗收尾。
-5. [CODE-REVIEW](CODE-REVIEW.md)：多階段、embedded skills、來源／證據驗收的既有業務實例。
-6. 下表的實際 API、立即 callers、tests/fixtures。若目前程式與需求衝突，指出具體差異再確認；不要自行選較寬鬆版本。
+2. [DESIGN](../DESIGN.md)：框架語義與不變量；[VERIFICATION](VERIFICATION.md) 定義分組 gates，不記實際執行結果。API 以 source 宣告及立即 callers 為準。
+3. [FINAL-DELIVERY](FINAL-DELIVERY.md)：`FinalSelection`、產出／producer session 定位與失敗收尾。
+4. [CODE-REVIEW](CODE-REVIEW.md)：多階段、embedded skills、來源／證據驗收的既有業務實例。
+5. 下表的實際 API、立即 callers、tests/fixtures。若目前程式與需求衝突，指出具體差異再確認；不要自行選較寬鬆版本。
 
 | 程式入口 | 要看什麼 |
 |---|---|

@@ -1,6 +1,6 @@
 # Pi Workflow Controller 框架設計
 
-需求：[PRD](PRD.md)。維護入口：[IMPLEMENTATION](IMPLEMENTATION.md)。測試 gates：[VERIFICATION](docs/VERIFICATION.md)。業務 workflow 見 [固定 deep code-review](docs/CODE-REVIEW.md)，交付 API 見 [FINAL-DELIVERY](docs/FINAL-DELIVERY.md)。
+架構規則與外部設定例外：[AGENTS](AGENTS.md)。功能與執行前提：[README](README.md)。測試 gates：[VERIFICATION](docs/VERIFICATION.md)。業務 workflow 見 [固定 deep code-review](docs/CODE-REVIEW.md)，交付 API 見 [FINAL-DELIVERY](docs/FINAL-DELIVERY.md)。
 
 本文件描述現行框架語義，不記錄 milestone 或實測結果。Source 宣告見 [engine API](internal/engine/api.go)、[runtime types](internal/runtime/types.go)、[contract types](internal/contract/contract.go)。Publish/commit、fatal ingress、provenance、slot、outcome lock、獨立 cleanup 與 terminal ownership 是維護時不可回退的不變量。
 
@@ -8,9 +8,9 @@
 
 已確認的產品決策：
 
-- Go 單一 binary，Bubble Tea TUI；workflow、角色模型與防禦參數由 Go 程式碼定義。唯一例外是經使用者同意、由環境變數啟用的 `jira-triage` A/B 影子策略檔（範圍見 [JIRA-TRIAGE](docs/JIRA-TRIAGE.md)）。
+- Go 單一 binary，Bubble Tea TUI；workflow、角色模型與防禦參數由 Go 程式碼定義；外部設定例外只列在 [AGENTS](AGENTS.md) 的「外部設定例外」。
 - CLI：`pi-workflow-controller list`、`pi-workflow-controller run <workflow> "Prompt"`。
-- 每個 Controller 一個 run，可同時開多個 Controller；不做 crash resume、supervisor 或動態 workflow config。
+- 每個 Controller 一個 run，可同時開多個 Controller，各自的 task、Refs 與 cleanup ownership 分離（共享 discovery 不因此隔離）；不做 crash resume、supervisor 或動態 workflow config。
 - 所有執行資料落在 `~/WIP/`，task ID 自動產生；Pi session 保持持久化，沿用既有 WebUI／hub。
 - 正常成功、失敗、取消及 timeout 均清理自有 Pi；Controller 無法收尾時允許殘留。
 - 支援任意角色數量、逐角色模型綁定、session 重用與跨階段隔離。
@@ -46,7 +46,7 @@ runtime、contract 不依賴 engine；runtime/shadow 只依賴 runtime；gitrepo
 | `internal/contract` | Run 目錄、attempt 檔案、schema registry、驗證與發布、digest 引用 | Pi RPC、業務真假判斷 |
 | `internal/engine` | Workflow 執行、scope、step/attempt、retry、parallel/join、journal、snapshot | 業務審查規則、終端繪製 |
 | `internal/workflows` | Registry、角色 spec、schema、Go 流程、結果驗收 | Process 與 RPC 細節 |
-| `internal/tui` | 狀態畫面、文字與色彩、spinner、耗時、feedback、取消 | 自動推進流程、重新派送工作 |
+| `internal/tui` | 狀態畫面、文字與色彩、spinner、耗時、feedback、取消 | 自動推進流程、重新派送工作、直接讀 candidate |
 | `cmd/pi-workflow-controller` | CLI 驗證、依賴組裝、signal、exit code | 業務邏輯 |
 
 目前不抽成對外 SDK，不維護公開 Go API 相容性。不要先新增 repository、service、event bus 等對應抽象層。
@@ -81,7 +81,7 @@ TaskID（自動產生；本版一次 CLI 呼叫一個 task）
 - Workflow 可以提早 `CloseSession`；否則 run 結束統一清理。Close 必須可重入且冪等。
 - 同一 handle 一次只能被一個 Controller step 使用，鎖涵蓋派送、等待、驗證與發布；衝突回報 `SessionBusy`，不偷偷排隊。
 - 執行前提是 Controller 唯一派工、使用者只觀看。Hub 技術上仍可繞過 Controller 鎖，但人工介入不屬支援的驗收情境；不為此新增全域鎖或修改 hub。
-- Fresh session 隔離對話歷史，不等於隔離檔案、認證、工具或全域 AGENTS.md。
+- Fresh session 隔離對話歷史，不等於隔離檔案、認證、工具、全域 AGENTS.md 或外部副作用。
 
 ## 4. 核心 API
 
@@ -271,7 +271,7 @@ func (s *Scope) Attach(ctx context.Context, spec AttachSpec) (contract.Ref, erro
 func (r *Run) ControllerAttached(ref contract.Ref) bool
 ```
 
-- 建構入口：`engine.New(ctx, Definition, Input, Options)`，先完成 definition/schema/prompt preflight，再建立 run；`Run.Execute()` 單次執行，回傳 outcome、exit code、result、cleanup、finalization errors 與 snapshot。`engine.NewRegistry` 提供穩定排序與查詢，沒有外部 workflow config；`jira-triage` 的影子策略檔例外由 cmd 載入並套進該 workflow 的 Config，engine 不感知。
+- 建構入口：`engine.New(ctx, Definition, Input, Options)`，先完成 definition/schema/prompt preflight，再建立 run；`Run.Execute()` 單次執行，回傳 outcome、exit code、result、cleanup、finalization errors 與 snapshot。`engine.NewRegistry` 提供穩定排序與查詢，不讀任何 workflow 設定檔；外部設定例外見 [AGENTS](AGENTS.md)：影子策略檔由 cmd 載入並套進 `jira-triage` 的 Config，model map 由 cmd 載入後經 `engine.Options` 交給 engine，在 `OpenSession` 換掉宣告的模型 id。
 - `Run`、`Scope`、`SessionHandle` 是 concrete type。Workflow 不持有底層 Session 或 `exec.Cmd`。
 - `Step` 自動建 attempt，落 request，派送，檢查 execution，驗證並發布 output。任何階段失敗都留下結構化原因。派送文字指出 evidence 與 artifact 目錄；設定 `StepSpec.NoFiles` 的 Step（contract 不宣告任何檔案）改為說明不宣告檔案，驗收仍由 workflow 執行。
 - `StepWithRepair` 是 contract repair：在 `repairs` 次以內，ContractInvalid、IdentityMismatch 或 `validate` 回錯時，以同一 handle 在 `contract-repair-*` 子 scope 重派同一 key，Feedback 為具體診斷並保留原 Feedback 的 Refs；設定 `StepSpec.RepairKeepsWork` 的 Step（任務會寫入 contract 之外）在 repair 派送中，以「不新增或重複任何外部寫入或本機 commit，只依 feedback 重寫本 attempt 的 contract」取代「先執行任務」的開頭指示，其餘派送文字不變；其餘失敗原樣回傳。預算與驗收由 workflow 傳入；精確規則見該方法的 doc comment。
@@ -280,7 +280,7 @@ func (r *Run) ControllerAttached(ref contract.Ref) bool
 - `Result.Outputs` 只持有已 committed Ref，不用 memory-only JSON 傳給下一個 Pi；`Result.Final` 明確選 output key 與可選 artifact file ID，不是任意檔案路徑。
 - Workflow 透過 `engine.Decode[T](ctx, run, ref)` 讀取業務資料，供 B verdict 等 Go 分支判斷；內部走本 run 的統一 Ref resolver（第 8.3 節）。這是 package function，不是 generic method，也不把 Store 的寫入權限暴露給 workflow。
 - Workflow 回傳成功後、outcome 鎖定前，engine 重新檢核 Result 裡所有 Ref，從 producer attempt 建立 `FinalDelivery`，並寫入 `result.json` 的 `run_id`、`outputs` 與可選 `final`。`final` 含 output、ref、artifact_path（若有）、handle_id、scope、step；Session ID/file/role 由 handle 查 `run.json.sessions`。結果檔不是成功證明，權威 outcome 在 RunFinalizing／RunFinished 事件及 run snapshot，持久化失敗另須看 EmergencyStatus。
-- `Report.Final` 與 `result.json.final` 使用同一份 cleanup 前驗證 metadata。普通 workflow error 仍可解析明確選定的合法 incomplete report，不覆蓋原始 error；root cancellation/deadline/fatal 或 callback fatal 不額外解析 Final。無合法選擇就顯示 unavailable。Formatter 只讀 Report、不重開 Store、不依 map 順序或最後關閉 session 猜 producer。它不是新的 publication capability，完整收尾規則見第 7.4 節。
+- `Report.Final` 與 `result.json.final` 使用同一份 cleanup 前驗證 metadata。普通 workflow error 仍可解析明確選定的合法 incomplete report，不覆蓋原始 error；root cancellation/deadline/fatal 或 callback fatal 不額外解析 Final。無合法選擇就顯示 unavailable。Formatter 只讀 Report、不重開 Store、不依 map 順序或最後關閉 session 猜 producer。它不是新的 publication capability，完整收尾規則見第 7.4 節。變更 Result／FinalSelection／FinalDelivery 時，一併核對 producer、resolver、持久化、Report、formatter 與 workflow callers。
 - `ReadContract` 取得同一 resolver 驗過的完整 envelope bytes；`Decode[T]` 解碼其中 data，不另讀 mutable candidate。`AddCleanup` 的 acquisition ownership 與失敗責任見第 9.4 節。
 - 本地業務驗收由 workflow Go 程式碼執行，重要轉移呼叫 `Decision` 留下依據；框架不替 workflow 判斷 root cause。
 
@@ -341,7 +341,7 @@ func (a *Attempt) WriteControllerCandidate(data json.RawMessage, files []Control
 
 - 分支輸入在啟動前固定為 Ref；各分支使用自己的 Scope 與不同 session handle。
 - `FailFast`：第一個分支 error 取消 siblings；仍 join 所有分支後返回。回報原始錯誤與所有分支結果，不能以 sibling 的 Cancelled 蓋掉起因。
-- `CollectAll`：branch error 不取消 siblings；全部完成後回傳有序 BranchResult。只有 parent 取消、執行器錯誤才回傳 group-level error。
+- `CollectAll`：branch error 不取消 siblings；全部完成後回傳有序 BranchResult。只有 parent 取消、執行器錯誤才回傳 group-level error；workflow 須逐一檢查 BranchResult，處理必要分支的失敗。
 - 結果按宣告順序排列，不依完成時間。重複名稱在啟動任何分支前拒絕。
 - Business contract 的 `reject` 不是 branch error；Go workflow 決定要不要 retry。
 - API 不提供 detached workflow goroutine。所有 helper 建立的子工作必須在 scope 返回前 join。
@@ -547,7 +547,7 @@ Run 終態仲裁：第一個已登記的 root stop cause（取消、deadline、r
 
 ### 7.3 工程預設
 
-全部寫在程式碼的 Policy，workflow 可在編譯時指定其他正值，不增加 CLI flags。`RunPolicy.DisableRunTimeout=true` 明確停用 Controller 自有 run deadline；所有 duration（包括此時未使用的 RunTimeout）仍須正值，預設不變。Parent context 的 deadline／取消、attempt／startup／RPC／cleanup 期限及資源 hard caps 仍生效，不代表無限執行。StepSpec.Timeout=0 表示使用 Policy.AttemptTimeout，負值為 InvalidDefinition；effective deadline 取 step 與仍啟用的 run／parent deadline 較早者。Role 的 provider/model/thinking 必須明確指定，不接受空值繼承。
+全部寫在程式碼的 Policy，workflow 可在編譯時指定其他正值，不增加 CLI flags；變更時同步本文件與測試。`RunPolicy.DisableRunTimeout=true` 明確停用 Controller 自有 run deadline；所有 duration（包括此時未使用的 RunTimeout）仍須正值，預設不變。Parent context 的 deadline／取消、attempt／startup／RPC／cleanup 期限及資源 hard caps 仍生效，不代表無限執行。StepSpec.Timeout=0 表示使用 Policy.AttemptTimeout，負值為 InvalidDefinition；effective deadline 取 step 與仍啟用的 run／parent deadline 較早者。Role 的 provider/model/thinking 必須明確指定，不接受空值繼承。
 
 | 項目 | 預設值 | 起算／耗盡語義 |
 |---|---:|---|
@@ -713,7 +713,7 @@ Pi 0.84.3 的內建 bash 在 Unix 使用 `detached: true`，bash process group �
 
 Root stop／outcome lock 後的 Pi cleanup 不等待 workflow callback 或 journal 返回；resource callback 則等待 workflow join 及自有 Pi 確認 exit。等待超出 cleanup budget 或 process exit unconfirmed 時保留資源並回報，不刪仍在使用的 workspace。未確認退出的 handle 仍占 live slot，不能靠 Close 已呼叫或 deadline 過期釋放容量。
 
-Checkout cleanup 只能刪原始 ownership 匹配的自有 checkout 與其 private Git repository（worktree registration 在其中）；snapshots、contracts、artifacts、embedded resources 與 history 保留。code-change 的 worktree 是否進行 cleanup 另依其保留規則（[CODE-CHANGE](docs/CODE-CHANGE.md)）。確認 `ProcessExited && WaitCompleted` 後，formatter 才顯示可在安全預檢後 resume；history 路徑仍只是 runtime metadata，不新增存在或 durability 保證。
+Checkout cleanup 只能刪原始 ownership 匹配的自有 checkout 與其 private Git repository（worktree registration 在其中；它是遠端內容的工作副本，不是 history）；snapshots、contracts、artifacts、embedded resources 與 history 保留。code-change 的 worktree 是否進行 cleanup 另依其保留規則（[CODE-CHANGE](docs/CODE-CHANGE.md)）。確認 `ProcessExited && WaitCompleted` 後，formatter 才顯示可在安全預檢後 resume；history 路徑仍只是 runtime metadata，不新增存在或 durability 保證。
 
 ## 10. 事件、持久化與 TUI
 

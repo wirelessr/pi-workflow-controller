@@ -1,6 +1,6 @@
 # Workflow 重用約束與 refactor 計畫
 
-本文件落實 [專案憲法第七條](../AGENTS.md)，是開發、review 與接手的必要入口。規範共用機制的收斂順序，不新增 WorkflowBase、DSL、工具權限框架或外部 workflow config（`jira-triage` 的 A/B 影子策略檔是經使用者同意的例外，範圍見 [JIRA-TRIAGE](JIRA-TRIAGE.md)）。
+本文件落實 [專案憲法第七條](../AGENTS.md)，是開發、review 與接手的必要入口。規範共用機制的收斂順序，不新增 WorkflowBase、DSL、工具權限框架或外部 workflow config（例外只列在 [AGENTS](../AGENTS.md) 的「外部設定例外」）。
 
 **規劃中的 API 不等於已實作。** R1 已接入共用 runtime，R2 已提供共用 report 判定，R3 已共用 publication 投影與 bounded-read loop，R4 已遷移指定 host transport consumers，R7 已將 gh／git 命令執行接入 runtime、bare repository 機械接入 gitrepo，R6 已將 review 流程抽成可組合單元，R9 已將 contract repair 迴圈抽成 engine 方法，C3a 已將 GitHub compare 的祖先判定抽成中性 package，C3b 已讓 code-change 組合 `review.Run`，C3c 已讓 code-change 的修正 Step 沿用更正 Step 的 receipt 核對，C4b 已讓 code-change 成為 `contract/skilldir` 的第二個 consumer、收斂輪沿用修正 Step 的 receipt 核對，C4c 已讓收斂輪的 thread 與 rerun receipt 核對沿用 `GitHubGraphQL`／`GitHubGET` 與 `runPush`，C4d 曾讓最後的清理 Step 沿用 `runPush`，C6 移除該 Step 後 `runPush` 回到修正與收斂 Step 兩個 consumer，實際入口見下表，具體名稱以完成後的 source 宣告為準。已有 engine 原語不能因本計畫重新實作。逐次執行狀態、SHA、review/gate logs 留在 repo 外指定工程紀錄，不放進本文件。
 
@@ -171,7 +171,7 @@ R5 提供真 report 操作及 shared consumer；M6 已在明示政策的新入�
 
 `review/acquire.go` 內有政策無關的機械：固定 argv 的 gh／git 命令執行、deadline、stdout 上限、stderr 不落地、憑證以 `-c` 逐次帶入而不寫入 config，以及 bare repository 加 pinned fetch（`git init --bare`、`git config remote.*`、指定 SHA 的 fetch）。其 consumers 將是 review 的 acquire、新的 PR 狀態唯讀 adapter（check runs、commit statuses、review threads）與寫入型 worktree。唯讀 PR 取得的政策（禁用 hooks 與 git config、detached）屬 review，不共用；寫入型 worktree 的政策（是否啟用 hooks 與 config）另行明列。
 
-- 範圍：只限 `gh` 與 `git` 兩個固定執行檔的命令執行，不提供任意執行檔的 `Command(exe, args)`；ADDING 第 3 節與 IMPLEMENTATION 第 2 節明確不要泛用 command executor。
+- 範圍：只限 `gh` 與 `git` 兩個固定執行檔的命令執行，不提供任意執行檔的 `Command(exe, args)`；ADDING 第 3 節與 DESIGN 第 9.4 節明確不要泛用 command executor。
 - 責任層：process 執行（命令、deadline、輸出上限）放 runtime；bare repository 與 worktree 的 ownership／SameFile cleanup 不屬 process 執行，於核對後另定所屬 package。兩者都不留在 review package 讓他人 import。
 - Controller 不為 Agent 配置 push 憑證，不寫入憑證相關 config；push 與開 PR 由 Agent 使用其既有認證。bare repository 內的 remote 設定與 fetch 屬機械，不算憑證。這不是 credential broker。
 - 寫入型 worktree 需要 fetch 可變的 default branch，acquire 明文只 fetch 指定 SHA；這是政策差異，須列入矩陣，不默默放寬 review 的限制。

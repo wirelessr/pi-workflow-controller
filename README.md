@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/wirelessr/pi-workflow-controller/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/wirelessr/pi-workflow-controller/actions/workflows/ci.yml?query=branch%3Amain)
 
-以 Go control flow 編排多個獨立、持久化 Pi session 的本地 Controller，提供 JSON contract 交接、檢核、retry／parallel、Bubble Tea TUI 與自有資源清理。Workflow 與角色配置寫在程式碼內，不提供外部 workflow config、DSL 或動態 DAG；唯一例外是經使用者同意、由環境變數啟用的 `jira-triage` A/B 影子策略檔（見 [JIRA-TRIAGE](docs/JIRA-TRIAGE.md)）。
+以 Go control flow 編排多個獨立、持久化 Pi session 的本地 Controller，提供 JSON contract 交接、檢核、retry／parallel、Bubble Tea TUI 與自有資源清理。Workflow 與角色配置寫在程式碼內，不提供外部 workflow config、DSL 或動態 DAG；例外只列在 [AGENTS](AGENTS.md) 的「外部設定例外」（`jira-triage` 的 A/B 影子策略檔與 model map，皆經使用者同意、由環境變數啟用）。
 
 ## 目前 workflows
 
@@ -79,7 +79,7 @@ PWC_PI_CWD=/absolute/path PWC_CODE_CHANGE_SKILLS_DIR=/absolute/path/skills pi-wo
 
 不從 stdin 讀 Prompt，不接受 task naming、input-file 或 config flags。未知 workflow、空／多行／非法 UTF-8／超限 Prompt 在建立 task 或啟動 Pi 前拒絕。每個 Controller 執行一個 run，資料路徑由 Controller 自動產生並顯示：`~/WIP/<task-id>/runs/<run-id>/`。
 
-`jira-triage` 另需 `PWC_TRIAGE_SKILLS_DIR` 指向私有 skill 目錄（CLI 啟動時讀取並交給 workflow 定義；未設定時 run 在任何 Step 之前失敗）；選用的 `PWC_AB_STRATEGY` 指向 A/B 影子策略檔（見 [JIRA-TRIAGE](docs/JIRA-TRIAGE.md)），未設定時行為不變。可用單次環境設定 `PWC_PI_CWD=/absolute/path/to/service pi-workflow-controller run ...` 指定 Pi 預設工作目錄。CLI 在 `run` 讀此值並傳入 `engine.Options.PiDefaultCWD`，另於啟動時把原值交給 `workflows.Definitions`，`code-change` 據以檢查並明設為它自己啟動的每個 Agent 的 `Role.CWD`；不新增 flags 或全域設定。優先序為 workflow 明設的 `Role.CWD` → 預設目錄 → 啟動 Controller 時的 `Input.LaunchCWD`。相對值在建立 Run 時依 LaunchCWD 固定；unset／空字串停用，不 trim 空白、不展開 `~`。僅選用的 default 含 NUL 時提前拒絕，explicit Role.CWD／fallback LaunchCWD 保留原 runtime 驗證與會計；不存在或非目錄在實際 spawn 時失敗，未使用的壞 default 不阻擋 explicit role，`list` 不使用此設定。
+`jira-triage` 另需 `PWC_TRIAGE_SKILLS_DIR` 指向私有 skill 目錄（CLI 啟動時讀取並交給 workflow 定義；未設定時 run 在任何 Step 之前失敗）；選用的 `PWC_AB_STRATEGY` 指向 A/B 影子策略檔（見 [JIRA-TRIAGE](docs/JIRA-TRIAGE.md)），未設定時行為不變。選用的 `PWC_MODEL_MAP` 指向 model map 檔（絕對路徑，JSON，`provider/id` 對應到 `{provider, id}`），所有 workflow 開 session 時把宣告的模型 id 換成表中的值，thinking 沿用宣告；檔案不合法時所有子命令以錯誤結束，設定時宣告的模型不在表中即在啟動 Pi 前失敗，未設定時行為不變（見 [AGENTS](AGENTS.md) 的「外部設定例外」）。可用單次環境設定 `PWC_PI_CWD=/absolute/path/to/service pi-workflow-controller run ...` 指定 Pi 預設工作目錄。CLI 在 `run` 讀此值並傳入 `engine.Options.PiDefaultCWD`，另於啟動時把原值交給 `workflows.Definitions`，`code-change` 據以檢查並明設為它自己啟動的每個 Agent 的 `Role.CWD`；不新增 flags 或全域設定。優先序為 workflow 明設的 `Role.CWD` → 預設目錄 → 啟動 Controller 時的 `Input.LaunchCWD`。相對值在建立 Run 時依 LaunchCWD 固定；unset／空字串停用，不 trim 空白、不展開 `~`。僅選用的 default 含 NUL 時提前拒絕，explicit Role.CWD／fallback LaunchCWD 保留原 runtime 驗證與會計；不存在或非目錄在實際 spawn 時失敗，未使用的壞 default 不阻擋 explicit role，`list` 不使用此設定。
 
 Review 保留 explicit `review-work` 與 pinned `task.Worktree`，smoke 使用一般 fallback。這是 cwd／任務接線，不是阻止 Agent 寫入來源的 sandbox；也不改變 Input、discovery anchor 或 session ownership。
 
@@ -137,9 +137,8 @@ NODE_TLS_REJECT_UNAUTHORIZED=1 pi --session "$SESSION"
 
 | 文件 | 用途 |
 |---|---|
-| [PRD](PRD.md) | 通用產品需求與範圍 |
+| [AGENTS](AGENTS.md) | 專案憲法：架構規則與外部設定例外 |
 | [DESIGN](DESIGN.md) | Runtime／contract／engine／terminal 不變量、API、limits 與已知限制 |
-| [IMPLEMENTATION](IMPLEMENTATION.md) | 開發維護路線、責任分工與 source/tests 入口 |
 | [ADDING-A-WORKFLOW](docs/ADDING-A-WORKFLOW.md) | Workflow authoring、registry／skills／交付與清理 |
 | [CODE-REVIEW](docs/CODE-REVIEW.md) | 固定靜態 review 的業務設計 |
 | [JIRA-TRIAGE](docs/JIRA-TRIAGE.md) | `jira-triage` 的階段、驗收、alpha 現況與限制 |

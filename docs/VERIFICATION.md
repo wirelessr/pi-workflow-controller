@@ -2,7 +2,7 @@
 
 本文件只定義測試方法與 gates，不保存執行日期、測試數、實際結果、source manifests、真實目標或逐次 review 報告。本機／真 provider 執行的命令、stdout/stderr、版本、skip/blocked 原因與完整採證只存 repo 外受限目錄。公開 GitHub-hosted CI 僅使用匿名 fixtures，其 Actions logs、summary 與 coverage artifacts 可公開查看，不包含本機歷史或真 provider 資料，也不 commit 回 repository。不得以本指南存在宣稱任何 gate 已通過。
 
-需求與不變量見 [PRD](../PRD.md)、[DESIGN](../DESIGN.md)；source/tests 導航見 [IMPLEMENTATION](../IMPLEMENTATION.md)。新增 workflow 須另遵守 [ADDING-A-WORKFLOW](ADDING-A-WORKFLOW.md)，產品 code-review 規則見 [CODE-REVIEW](CODE-REVIEW.md)。
+架構規則見 [AGENTS](../AGENTS.md)，不變量見 [DESIGN](../DESIGN.md)。新增 workflow 須另遵守 [ADDING-A-WORKFLOW](ADDING-A-WORKFLOW.md)，產品 code-review 規則見 [CODE-REVIEW](CODE-REVIEW.md)。
 
 ## 1. 共通方法與判定
 

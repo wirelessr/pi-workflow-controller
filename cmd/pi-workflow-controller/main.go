@@ -60,8 +60,9 @@ func mainOptions(getenv func(string) string) (cliOptions, error) {
 }
 
 // Construction-time dependencies, never flags or workflow configuration.
-// The one exception is strategy, the user-approved external shadow strategy
-// file of jira-triage, which only shadow.StrategyEnv enables.
+// The external configuration exceptions are listed only in AGENTS.md;
+// strategy is one of them, the jira-triage shadow strategy file, which only
+// shadow.StrategyEnv enables.
 type cliOptions struct {
 	definitions []engine.Definition
 	resources   []contract.Resource
