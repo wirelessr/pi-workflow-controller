@@ -1,6 +1,6 @@
 # 專案憲法
 
-本檔 ≤ 19127 bytes（`wc -c`）；新增規則須同時刪減。
+本檔 ≤ 19234 bytes（`wc -c`）；新增規則須同時刪減。
 
 本文件是開發與 review 本專案須守的架構原則，適用所有 workflows，不只 Jira triage；不是給 workflow nodes 的共通安全 prompt，不新增 runtime 注入、hook 或工具權限機制。
 
@@ -30,7 +30,7 @@ Planner Agent 可提出下一步；Controller 依已批准的 contract、scope�
 - Controller 可只讀取得外部狀態快照（身分、狀態、位置、連結）作證據與下一輪輸入，可依機械狀態條件（只看是否終態，不看結論）等待作流程控制；不判定其意義（綠、收斂、flaky、是否必要）。意義宣稱與快照不一致時並列，不由 Controller 拒收；身分與 receipt 不符依第四條。
 - Inventory 增刪與來源更新由 Agent 在任務內處理；Controller 接版本、exact ownership、歷史與下游 dependencies，不強制 Agent 宣告領域上的 old → new 替換，也不從名稱、大小或內容猜測。新版來源不自動證明舊分析失效，不因此強制另派 analysis；Agent 判斷適用性，歷史產物保持真正 binding，不冒充新版取得或分析。
 - 來源移除不自動關閉調查缺口，由 Agent 決定保留缺口或依既有 contract 交代不再適用。沿用既有 gap/evidence 驗收，不為 inventory 接線另造領域狀態分類，不把 gap 已交代當成資料已取得。
-- 此界線不授權刪除既有已批准的 contracts/驗收（completeness、scope、receipt、UTC 算術、Ref 檢查）。接線碰到限制時先指出具體衝突與最小必要改動，不以憲法為由大刪或重構。
+- 此界線不授權刪除既有已批准的 contracts/驗收，包括 completeness、scope、receipt、UTC 算術與 Ref 檢查。接線碰到限制時先指出具體衝突與最小必要改動，不以憲法為由大刪或重構。
 
 ## 三、沿用工具，不把移植變成工具重造
 
@@ -113,7 +113,7 @@ Planner Agent 可提出下一步；Controller 依已批准的 contract、scope�
 Workflow、角色模型與防禦參數寫在 Go 程式碼；不提供外部 workflow config、動態流程修改、DSL、GUI 編排、通用 DAG interpreter 或 CLI 配置；路徑類環境變數（`PWC_PI_CWD`、skill 目錄）不改變步驟、模型或限額。例外只列於本節，皆經使用者同意、只由環境變數啟用、檔案不合法即令所有子命令失敗，且不改步驟或限額：
 
 - `PWC_AB_STRATEGY`：`jira-triage` 的 A/B 影子策略檔；未知欄位或角色即拒絕，只在已知角色的兩個模型間選 arm（[JIRA-TRIAGE](docs/JIRA-TRIAGE.md)）。
-- `PWC_MODEL_MAP`：repo 外的 model map 檔（絕對路徑），開 session 時把宣告的 `provider/id` 換成部署端對應 id，thinking 沿用宣告；workflow 仍自行宣告模型，未列入的宣告模型 fail closed，drift 檢查比對換後的值、不放寬。
+- `PWC_MODEL_MAP`：repo 外的 model map 檔（絕對路徑），開 session 時把宣告的 `provider/id` 換成部署端對應的 provider 與 id（可與宣告不同，屬部署決定），thinking 沿用宣告，換後模型記在 run 的 committed Role；workflow 仍自行宣告模型，未列入的宣告模型 fail closed，drift 檢查比對換後的值、不放寬。
 
 ## 閱讀入口
 

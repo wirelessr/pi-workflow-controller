@@ -271,7 +271,7 @@ func (s *Scope) Attach(ctx context.Context, spec AttachSpec) (contract.Ref, erro
 func (r *Run) ControllerAttached(ref contract.Ref) bool
 ```
 
-- 建構入口：`engine.New(ctx, Definition, Input, Options)`，先完成 definition/schema/prompt preflight，再建立 run；`Run.Execute()` 單次執行，回傳 outcome、exit code、result、cleanup、finalization errors 與 snapshot。`engine.NewRegistry` 提供穩定排序與查詢，不讀任何 workflow 設定檔；外部設定例外見 [AGENTS](AGENTS.md)：影子策略檔由 cmd 載入並套進 `jira-triage` 的 Config，model map 由 cmd 載入後經 `engine.Options` 交給 engine，在 `OpenSession` 換掉宣告的模型 id。
+- 建構入口：`engine.New(ctx, Definition, Input, Options)`，先完成 definition/schema/prompt preflight，再建立 run；`Run.Execute()` 單次執行，回傳 outcome、exit code、result、cleanup、finalization errors 與 snapshot。`engine.NewRegistry` 提供穩定排序與查詢，不讀任何 workflow 設定檔；外部設定例外見 [AGENTS](AGENTS.md)：影子策略檔由 cmd 載入並套進 `jira-triage` 的 Config，model map 由 cmd 載入後經 `engine.Options` 交給 engine，在 `OpenSession` 換掉宣告模型的 provider 與 id。
 - `Run`、`Scope`、`SessionHandle` 是 concrete type。Workflow 不持有底層 Session 或 `exec.Cmd`。
 - `Step` 自動建 attempt，落 request，派送，檢查 execution，驗證並發布 output。任何階段失敗都留下結構化原因。派送文字指出 evidence 與 artifact 目錄；設定 `StepSpec.NoFiles` 的 Step（contract 不宣告任何檔案）改為說明不宣告檔案，驗收仍由 workflow 執行。
 - `StepWithRepair` 是 contract repair：在 `repairs` 次以內，ContractInvalid、IdentityMismatch 或 `validate` 回錯時，以同一 handle 在 `contract-repair-*` 子 scope 重派同一 key，Feedback 為具體診斷並保留原 Feedback 的 Refs；設定 `StepSpec.RepairKeepsWork` 的 Step（任務會寫入 contract 之外）在 repair 派送中，以「不新增或重複任何外部寫入或本機 commit，只依 feedback 重寫本 attempt 的 contract」取代「先執行任務」的開頭指示，其餘派送文字不變；其餘失敗原樣回傳。預算與驗收由 workflow 傳入；精確規則見該方法的 doc comment。
@@ -547,7 +547,7 @@ Run 終態仲裁：第一個已登記的 root stop cause（取消、deadline、r
 
 ### 7.3 工程預設
 
-全部寫在程式碼的 Policy，workflow 可在編譯時指定其他正值，不增加 CLI flags；變更時同步本文件與測試。`RunPolicy.DisableRunTimeout=true` 明確停用 Controller 自有 run deadline；所有 duration（包括此時未使用的 RunTimeout）仍須正值，預設不變。Parent context 的 deadline／取消、attempt／startup／RPC／cleanup 期限及資源 hard caps 仍生效，不代表無限執行。StepSpec.Timeout=0 表示使用 Policy.AttemptTimeout，負值為 InvalidDefinition；effective deadline 取 step 與仍啟用的 run／parent deadline 較早者。Role 的 provider/model/thinking 必須明確指定，不接受空值繼承。
+全部寫在程式碼的 Policy，workflow 可在編譯時指定其他正值，不增加 CLI flags；Workflow、RoleSpec（模型、thinking）、timeouts 與防禦參數的程式碼變更須同步本文件與測試。`RunPolicy.DisableRunTimeout=true` 明確停用 Controller 自有 run deadline；所有 duration（包括此時未使用的 RunTimeout）仍須正值，預設不變。Parent context 的 deadline／取消、attempt／startup／RPC／cleanup 期限及資源 hard caps 仍生效，不代表無限執行。StepSpec.Timeout=0 表示使用 Policy.AttemptTimeout，負值為 InvalidDefinition；effective deadline 取 step 與仍啟用的 run／parent deadline 較早者。Role 的 provider/model/thinking 必須明確指定，不接受空值繼承。
 
 | 項目 | 預設值 | 起算／耗盡語義 |
 |---|---:|---|
