@@ -40,7 +40,7 @@ runtime、contract 不依賴 engine；runtime/shadow 只依賴 runtime；gitrepo
 | Package | 責任 | 明確排除 |
 |---|---|---|
 | `internal/runtime` | Pi 啟動、RPC codec、request map、session 觀測、dispatch 完成歸屬、process ownership 與清理；固定 gh／git 命令執行（REST GET、只接受 query 操作的 GraphQL 與 git；deadline、stdout 上限、stderr 不落地；GraphQL 的唯讀靠 query 為 caller 的常數） | 業務 schema、workflow 轉移、任意執行檔的命令執行 |
-| `internal/runtime/shadow` | A/B 影子策略檔的載入與 arm 擲選；`runtime.Runtime`／`Session` decorator：對策略列出的角色並行啟動影子 session，只把該 session 第一次、無 feedback 的 dispatch 複製並改寫路徑後在背景派給影子，primary 成功後有上限地等待，primary 結果原樣回傳；並行關閉，影子 cleanup 問題併入 primary 的 CleanupReport；sidecar `shadow.json` | 不進 Store、不產生 Ref、不驗收或判讀影子輸出、不認識 workflow 角色名、不改 engine |
+| `internal/runtime/shadow` | A/B 影子策略檔的載入與 arm 擲選；`runtime.Runtime`／`Session` decorator：對策略列出的角色並行啟動影子 session，只把該 session 第一次、無 feedback 的 dispatch 複製並改寫路徑後在背景派給影子，primary 的 Confirm 成功後才有上限地等待（Pi extension 可能在 settle 後追加 entry，等待放在 Confirm 之前會使 Confirm 失敗），primary 結果原樣回傳；並行關閉，影子 cleanup 問題併入 primary 的 CleanupReport；sidecar `shadow.json` | 不進 Store、不產生 Ref、不驗收或判讀影子輸出、不認識 workflow 角色名、不改 engine |
 | `internal/gitrepo` | 自有 bare repository 與 worktree 的路徑保留；bare repository init、remote、pinned fetch 與可變 branch tip fetch 序列，git 經 caller 提供的 runner 執行；SameFile cleanup | Process 執行、唯讀或寫入政策、import 其他 internal package |
 | `internal/github` | 多個 workflow 共用的唯讀 GitHub REST 回應解讀（目前只有 compare 的祖先判定），命令經 `runtime.GitHubGET` | 命令執行、寫入、判定結果對 workflow 的意義 |
 | `internal/contract` | Run 目錄、attempt 檔案、schema registry、驗證與發布、digest 引用 | Pi RPC、業務真假判斷 |

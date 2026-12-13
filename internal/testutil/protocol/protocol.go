@@ -303,7 +303,7 @@ func Serve() error {
 				state["isStreaming"] = false
 				err = out.Encode(map[string]any{"type": "agent_settled"})
 				if ack.Type == "settle-late-entry" {
-					late = time.After(300 * time.Millisecond)
+					late = time.After(500 * time.Millisecond)
 				}
 			case "hold", "hold-entries", "hold-abort", "hold-abort-exit":
 				holdEntries = ack.Type == "hold-entries"

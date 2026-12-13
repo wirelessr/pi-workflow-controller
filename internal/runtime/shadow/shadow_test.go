@@ -474,6 +474,12 @@ func TestShadowWaitAfterPrimaryConfirm(t *testing.T) {
 	if len(s.Executes) != 2 || s.Executes[0].Status != "timed_out" || s.Executes[0].WaitedMS < 1500 || !s.ShadowTerminated || s.Executes[1].Status != "skipped:reused" {
 		t.Fatalf("sidecar = %+v", s)
 	}
+	// The late entry really landed before the wait ended, so the test exercises it.
+	handle, _ := shadowDir(t, o)
+	history, err := os.ReadFile(filepath.Join(o.dir, "sessions", handle, "pi", "history.jsonl"))
+	if err != nil || !bytes.Contains(history, []byte(`"customType":"fixture-status"`)) {
+		t.Fatalf("primary history has no late custom entry: %v\n%s", err, history)
+	}
 }
 
 // A primary that settles but is never confirmed (its candidate cannot be
