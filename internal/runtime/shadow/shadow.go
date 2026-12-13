@@ -267,15 +267,16 @@ func (s *session) Confirm(ctx context.Context, e runtime.Execution) (runtime.Con
 // pending is a shadow dispatch whose primary settled but is not confirmed.
 type pending struct {
 	rec    execute
-	ctx    context.Context
 	done   chan returned
 	cancel context.CancelFunc
 }
 
-// returned is a shadow dispatch's result and when it came back.
+// returned is a shadow dispatch's result, when it came back and whether
+// its context had ended by then.
 type returned struct {
-	err error
-	at  time.Time
+	err      error
+	at       time.Time
+	ctxEnded bool
 }
 
 // finish records a returned shadow dispatch and reports whether the
@@ -289,7 +290,7 @@ func (p *pending) finish(r returned) bool {
 	// The runtime attaches a cleanup report exactly when it closed the session.
 	var f *runtime.Failure
 	p.rec.Status = "failed:" + r.err.Error()
-	if p.ctx.Err() != nil {
+	if r.ctxEnded {
 		p.rec.Status = "cancelled"
 	}
 	return !errors.As(r.err, &f) || f.Cleanup != nil
@@ -344,10 +345,10 @@ func (s *session) Execute(ctx context.Context, d runtime.Dispatch) (runtime.Exec
 		defer close(bg)
 		// Entries stay nil: a shadow's entries must not reach the primary's audit sink.
 		_, err := s.shadow.Execute(shadowCtx, runtime.Dispatch{Token: d.Token, Message: message})
-		done <- returned{err, time.Now()}
+		done <- returned{err, time.Now(), shadowCtx.Err() != nil}
 	}()
 	receipt, err := s.primary.Execute(ctx, d)
-	p := &pending{rec: rec, ctx: shadowCtx, done: done, cancel: cancel}
+	p := &pending{rec: rec, done: done, cancel: cancel}
 	if err != nil {
 		s.abandon(p)
 		return receipt, err

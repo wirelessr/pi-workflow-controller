@@ -474,11 +474,32 @@ func TestShadowWaitAfterPrimaryConfirm(t *testing.T) {
 	if len(s.Executes) != 2 || s.Executes[0].Status != "timed_out" || s.Executes[0].WaitedMS < 1500 || !s.ShadowTerminated || s.Executes[1].Status != "skipped:reused" {
 		t.Fatalf("sidecar = %+v", s)
 	}
-	// The late entry really landed before the wait ended, so the test exercises it.
+	// The late entry landed in the primary session, and the run still succeeded.
 	handle, _ := shadowDir(t, o)
 	history, err := os.ReadFile(filepath.Join(o.dir, "sessions", handle, "pi", "history.jsonl"))
 	if err != nil || !bytes.Contains(history, []byte(`"customType":"fixture-status"`)) {
 		t.Fatalf("primary history has no late custom entry: %v\n%s", err, history)
+	}
+}
+
+// A shadow's own failure during the wait is recorded as a failure, not as
+// a cancel, and does not fail the run.
+func TestShadowFailureRecorded(t *testing.T) {
+	var closed runtime.CleanupReport
+	var steps [2]engine.StepResult
+	o := runShadow(t, setup{strategy: strategy(10*time.Second, 0), workflow: twoSteps(false, &closed, &steps), answer: func(isShadow bool) string {
+		if isShadow {
+			return "provider-error"
+		}
+		return ""
+	}})
+	if o.report.Outcome != engine.Succeeded || len(o.report.CleanupErrors) != 0 {
+		t.Fatalf("report = %+v", o.report)
+	}
+	_, dir := shadowDir(t, o)
+	s := readSidecar(t, filepath.Join(dir, "shadow.json"))
+	if len(s.Executes) != 2 || !strings.HasPrefix(s.Executes[0].Status, "failed:") || s.Executes[1].Status != "skipped:reused" {
+		t.Fatalf("sidecar = %+v", s)
 	}
 }
 
