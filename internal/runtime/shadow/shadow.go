@@ -201,6 +201,7 @@ type session struct {
 	// mu guards everything below and is the sidecar's only writer.
 	mu        sync.Mutex
 	executes  int
+	pending   *pending
 	doc       document
 	bg        chan struct{}
 	closeOnce sync.Once
@@ -215,16 +216,106 @@ func (s *session) Snapshot(ctx context.Context) (runtime.SessionState, error) {
 func (s *session) ContextUsage(ctx context.Context) (runtime.ContextUsage, error) {
 	return s.primary.ContextUsage(ctx)
 }
+
+// Confirm confirms the primary first and only then waits for a shadow its
+// Execute left running: Pi extensions may append entries to the primary
+// session after it settled, which makes a later Confirm fail, so the wait
+// must not sit between the primary's settle and its Confirm. After the
+// primary confirms, the shadow gets at most min(shadow_wait, time left in
+// ctx - reserve) more and is then cancelled without waiting for it. A
+// primary failure cancels the shadow at once.
 func (s *session) Confirm(ctx context.Context, e runtime.Execution) (runtime.Confirmation, error) {
-	return s.primary.Confirm(ctx, e)
+	confirmation, err := s.primary.Confirm(ctx, e)
+	s.mu.Lock()
+	p := s.pending
+	s.pending = nil
+	s.mu.Unlock()
+	if p == nil {
+		return confirmation, err
+	}
+	if err != nil {
+		s.abandon(p)
+		return confirmation, err
+	}
+	wait := s.wait
+	if deadline, ok := ctx.Deadline(); ok {
+		wait = min(wait, time.Until(deadline)-s.reserve)
+	}
+	waitStart := time.Now()
+	timer := time.NewTimer(max(wait, 0))
+	terminated := false
+	select {
+	case e := <-p.done:
+		terminated = p.finish(e)
+	case <-timer.C:
+		select {
+		case e := <-p.done:
+			terminated = p.finish(e)
+		default:
+			p.rec.Status, terminated = "timed_out", true
+		}
+	case <-ctx.Done():
+		p.rec.Status, terminated = "cancelled", true
+	}
+	timer.Stop()
+	p.rec.WaitedMS = time.Since(waitStart).Milliseconds()
+	p.cancel()
+	p.rec.Ended = ptr(time.Now().UTC())
+	s.record(p.rec, terminated)
+	return confirmation, nil
+}
+
+// pending is a shadow dispatch whose primary settled but is not confirmed.
+type pending struct {
+	rec    execute
+	done   chan error
+	cancel context.CancelFunc
+}
+
+// finish records a returned shadow dispatch and reports whether the
+// runtime closed the shadow session.
+func (p *pending) finish(e error) bool {
+	p.rec.Status = "succeeded"
+	if e == nil {
+		return false
+	}
+	// The runtime attaches a cleanup report exactly when it closed the session.
+	var f *runtime.Failure
+	p.rec.Status = "failed:" + e.Error()
+	return !errors.As(e, &f) || f.Cleanup != nil
+}
+
+// abandon cancels a shadow dispatch without waiting: its primary failed or
+// was never confirmed.
+func (s *session) abandon(p *pending) {
+	terminated := false
+	select {
+	case e := <-p.done:
+		terminated = p.finish(e)
+	default:
+		p.rec.Status, terminated = "cancelled", true
+	}
+	p.cancel()
+	p.rec.Ended = ptr(time.Now().UTC())
+	s.record(p.rec, terminated)
+}
+
+// takePending abandons a shadow dispatch left by an unconfirmed attempt.
+func (s *session) takePending() {
+	s.mu.Lock()
+	p := s.pending
+	s.pending = nil
+	s.mu.Unlock()
+	if p != nil {
+		s.abandon(p)
+	}
 }
 
 // Execute runs d on the primary and returns its result unchanged. Only the
 // session's first dispatch without feedback also runs, in the background,
-// on the shadow; after the primary succeeds the shadow gets at most
-// min(shadow_wait, time left in ctx - reserve) more, and is then cancelled
-// without waiting for it. A primary failure cancels the shadow at once.
+// on the shadow; Confirm decides how long it may still run.
 func (s *session) Execute(ctx context.Context, d runtime.Dispatch) (runtime.Execution, error) {
+	s.takePending()
 	s.mu.Lock()
 	n := s.executes
 	s.executes++
@@ -235,7 +326,6 @@ func (s *session) Execute(ctx context.Context, d runtime.Dispatch) (runtime.Exec
 		return s.primary.Execute(ctx, d)
 	}
 	shadowCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
 	done, bg := make(chan error, 1), make(chan struct{})
 	s.mu.Lock()
 	s.bg = bg
@@ -248,49 +338,15 @@ func (s *session) Execute(ctx context.Context, d runtime.Dispatch) (runtime.Exec
 		done <- err
 	}()
 	receipt, err := s.primary.Execute(ctx, d)
-	terminated := false
-	finish := func(e error) {
-		rec.Status = "succeeded"
-		if e != nil {
-			// The runtime attaches a cleanup report exactly when it closed the session.
-			var f *runtime.Failure
-			rec.Status, terminated = "failed:"+e.Error(), !errors.As(e, &f) || f.Cleanup != nil
-		}
-	}
+	p := &pending{rec: rec, done: done, cancel: cancel}
 	if err != nil {
-		select {
-		case e := <-done:
-			finish(e)
-		default:
-			rec.Status, terminated = "cancelled", true
-		}
-	} else {
-		wait := s.wait
-		if deadline, ok := ctx.Deadline(); ok {
-			wait = min(wait, time.Until(deadline)-s.reserve)
-		}
-		waitStart := time.Now()
-		timer := time.NewTimer(max(wait, 0))
-		select {
-		case e := <-done:
-			finish(e)
-		case <-timer.C:
-			select {
-			case e := <-done:
-				finish(e)
-			default:
-				rec.Status, terminated = "timed_out", true
-			}
-		case <-ctx.Done():
-			rec.Status, terminated = "cancelled", true
-		}
-		timer.Stop()
-		rec.WaitedMS = time.Since(waitStart).Milliseconds()
+		s.abandon(p)
+		return receipt, err
 	}
-	cancel()
-	rec.Ended = ptr(time.Now().UTC())
-	s.record(rec, terminated)
-	return receipt, err
+	s.mu.Lock()
+	s.pending = p
+	s.mu.Unlock()
+	return receipt, nil
 }
 
 // prepare decides whether the n-th dispatch runs on the shadow and, if so,
@@ -399,6 +455,7 @@ func (s *session) record(rec execute, terminated bool) {
 // It returns the primary's report with the shadow's failing parts merged.
 func (s *session) Close(ctx context.Context) (runtime.CleanupReport, error) {
 	s.closeOnce.Do(func() {
+		s.takePending()
 		var shadowReport runtime.CleanupReport
 		var shadowErr error
 		var wg sync.WaitGroup

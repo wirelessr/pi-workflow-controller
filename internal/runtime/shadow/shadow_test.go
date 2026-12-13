@@ -454,6 +454,57 @@ func TestShadowWaitCap(t *testing.T) {
 	}
 }
 
+// A Pi extension may append an entry to the primary after it settled; the
+// shadow wait comes after the primary's Confirm, so that entry does not make
+// the primary's result ambiguous.
+func TestShadowWaitAfterPrimaryConfirm(t *testing.T) {
+	var closed runtime.CleanupReport
+	var steps [2]engine.StepResult
+	o := runShadow(t, setup{strategy: strategy(1500*time.Millisecond, 0), workflow: twoSteps(false, &closed, &steps), answer: func(isShadow bool) string {
+		if isShadow {
+			return "hold"
+		}
+		return "settle-late-entry"
+	}})
+	if o.report.Outcome != engine.Succeeded || len(o.report.CleanupErrors) != 0 {
+		t.Fatalf("report = %+v", o.report)
+	}
+	_, dir := shadowDir(t, o)
+	s := readSidecar(t, filepath.Join(dir, "shadow.json"))
+	if len(s.Executes) != 2 || s.Executes[0].Status != "timed_out" || s.Executes[0].WaitedMS < 1500 || !s.ShadowTerminated || s.Executes[1].Status != "skipped:reused" {
+		t.Fatalf("sidecar = %+v", s)
+	}
+}
+
+// A primary that settles but is never confirmed (its candidate cannot be
+// staged) leaves its shadow cancelled, not waited for.
+func TestShadowUnconfirmedPrimaryCancels(t *testing.T) {
+	var elapsed time.Duration
+	o := runShadow(t, setup{strategy: strategy(time.Minute, 0), primaryEnv: []string{"PWC_ENGINE_MANUAL_CANDIDATE=1"}, answer: func(isShadow bool) string {
+		if isShadow {
+			return "hold"
+		}
+		return ""
+	}, workflow: func(ctx context.Context, r *engine.Run, _ engine.Input) (engine.Result, error) {
+		h, err := r.OpenSession(ctx, worker)
+		if err != nil {
+			return engine.Result{}, err
+		}
+		start := time.Now()
+		_, err = r.Root().Step(ctx, engine.StepSpec{Key: "first", Session: h, Prompt: "no candidate", Output: contract.Spec{SchemaID: "data.v1"}})
+		elapsed = time.Since(start)
+		return engine.Result{}, err
+	}})
+	if o.report.Outcome != engine.Failed || len(o.report.CleanupErrors) != 0 || elapsed > 15*time.Second {
+		t.Fatalf("report = %+v after %s", o.report, elapsed)
+	}
+	_, dir := shadowDir(t, o)
+	s := readSidecar(t, filepath.Join(dir, "shadow.json"))
+	if len(s.Executes) != 1 || s.Executes[0].Status != "cancelled" || s.Executes[0].WaitedMS != 0 || !s.ShadowTerminated {
+		t.Fatalf("sidecar = %+v", s)
+	}
+}
+
 // A failed primary cancels its shadow at once instead of waiting.
 func TestShadowPrimaryFailureCancels(t *testing.T) {
 	var elapsed time.Duration

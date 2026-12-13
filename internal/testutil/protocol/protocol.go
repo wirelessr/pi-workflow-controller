@@ -158,18 +158,48 @@ func Serve() error {
 		}
 		return out.Encode(map[string]any{"type": "message_end", "message": message})
 	}
-	for {
-		var command struct {
-			ID      string `json:"id"`
-			Type    string `json:"type"`
-			Message string `json:"message"`
-			Since   string `json:"since"`
+	type rpcCommand struct {
+		ID      string `json:"id"`
+		Type    string `json:"type"`
+		Message string `json:"message"`
+		Since   string `json:"since"`
+	}
+	commands, decodeErr := make(chan rpcCommand), make(chan error, 1)
+	go func() {
+		for {
+			var command rpcCommand
+			if err := in.Decode(&command); err != nil {
+				decodeErr <- err
+				return
+			}
+			commands <- command
 		}
-		if err := in.Decode(&command); err != nil {
+	}()
+	// late fires once after a settle-late-entry dispatch, standing in for a
+	// Pi extension that appends a custom entry after the session settled.
+	var late <-chan time.Time
+	for {
+		var command rpcCommand
+		select {
+		case err := <-decodeErr:
 			if errors.Is(err, io.EOF) {
 				return nil
 			}
 			return err
+		case <-late:
+			late = nil
+			id := fmt.Sprintf("e%d", len(entries)+1)
+			entry := map[string]any{"id": id, "parentId": leaf, "type": "custom", "customType": "fixture-status", "data": map[string]any{}}
+			entries = append(entries, entry)
+			leaf = id
+			if err := historyOut.Encode(entry); err != nil {
+				return err
+			}
+			if err := out.Encode(map[string]any{"type": "entry_appended", "entry": entry}); err != nil {
+				return err
+			}
+			continue
+		case command = <-commands:
 		}
 		reply := func(data any) error {
 			return out.Encode(map[string]any{"type": "response", "id": command.ID, "command": command.Type, "success": true, "data": data})
@@ -248,7 +278,7 @@ func Serve() error {
 			}
 			ack := <-acks
 			switch ack.Type {
-			case "settle", "settle-abortgate", "provider-error", "compaction-error":
+			case "settle", "settle-abortgate", "settle-late-entry", "provider-error", "compaction-error":
 				// Let the host order another session's failure before this settled
 				// session finishes its first real cleanup, without faking a Step.
 				if ack.Type == "settle-abortgate" {
@@ -272,6 +302,9 @@ func Serve() error {
 				}
 				state["isStreaming"] = false
 				err = out.Encode(map[string]any{"type": "agent_settled"})
+				if ack.Type == "settle-late-entry" {
+					late = time.After(300 * time.Millisecond)
+				}
 			case "hold", "hold-entries", "hold-abort", "hold-abort-exit":
 				holdEntries = ack.Type == "hold-entries"
 				exitOnAbort = ack.Type == "hold-abort-exit"
