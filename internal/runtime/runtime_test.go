@@ -1327,7 +1327,9 @@ func TestMatchedMessageLifetimeDoesNotExhaustBacklog(t *testing.T) {
 func TestUnmatchedMessageBacklogStillFails(t *testing.T) {
 	for _, kind := range []string{"unmatched-messages", "unmatched-entries"} {
 		t.Run(kind, func(t *testing.T) {
-			f := mustFixture(t, "normal", nil)
+			// The held entries query must not time out before the backlog
+			// limit trips, however slow the runner is.
+			f := mustFixture(t, "normal", func(o *Options) { o.Policy.RPCTimeout = 5 * time.Second })
 			_, done := f.execute()
 			leaf := "e1"
 			f.send(control{Type: "entries-barrier", Leaf: &leaf})

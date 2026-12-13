@@ -25,7 +25,8 @@ func Install(t *testing.T, name, test string) {
 		t.Fatalf("test binary path cannot be quoted: %s", exe)
 	}
 	bin := t.TempDir()
-	script := "#!/bin/sh\nexec '" + exe + "' -test.run='^" + test + "$' -- \"$@\"\n"
+	// The race runtime sleeps a second at exit by default, per wrapper call.
+	script := "#!/bin/sh\nGORACE=atexit_sleep_ms=0 exec '" + exe + "' -test.run='^" + test + "$' -- \"$@\"\n"
 	if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
